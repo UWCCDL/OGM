@@ -14,9 +14,11 @@ Agents sit on one spectrum (FeatureAgent): a successor-feature learner whose
 content_share sets how its reward learning (total rate alpha_w) is split
 between memory content and "retrieval in general" (a bias feature active
 everywhere) - i.e. where the blame for an aversive memory lands.
-content_share = 1 keeps value attached to content; content_share = 0 lets
-only retrieval-in-general carry value, which behaves like the single-value
-pole, SingleValueAgent. Value decay (decay_rate) lets learned avoidance fade.
+content_share = 1 (local credit) keeps value attached to content;
+content_share = 0 (global credit) lets only retrieval-in-general carry value. Value decay (decay_rate)
+lets learned avoidance fade. SingleValueAgent goes one step past global
+credit (no content in psi either); it is kept for comparison but not used in
+experiments.py.
 
 Simulator runs retrievals, including a healthy warm_up before trauma onset.
 experiments.py runs the experiments; analysis.ipynb visualises them.
@@ -509,7 +511,7 @@ class FeatureAgent:
         # Reward-learning rate of the memory-content features: how much
         # value (and trauma blame) can attach to *what* a memory is about.
         # None -> alpha_w. With alpha_bias = alpha_w, lowering it walks the
-        # agent toward the SV pole; at 0 only the bias carries value, as in
+        # agent toward global credit; at 0 only the bias carries value, as in
         # SingleValueAgent, though psi still learns from content (so search
         # length and report odds can still differ between groups). The
         # report-payoff weights (R_GEN / R_SPEC) always learn at alpha_w.
@@ -661,7 +663,7 @@ class SingleValueAgent(FeatureAgent):
     of searching. It shares everything else with the successor-feature agent
     - TD rule, gamma, learning rates, report-payoff learning, decay - so the
     SV vs SF comparison differs only in whether value can attach to memory
-    content. It is the pole of the content_share spectrum: content
+    content. Like global credit (content_share = 0), content
     carries no value, only "retrieval in general" does. (The v1 Agent, with
     its different update rule, lives in model_v1/model.py.)
     """

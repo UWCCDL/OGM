@@ -12,27 +12,30 @@ Protocol (every run)
 
 Experiments
 -----------
-main         The two poles of the spectrum, crossed with value decay:
-             SV (SingleValueAgent) vs SF (FeatureAgent, alpha_bias = 0)
-             x decay_rate in DECAY_RATES.
-sensitivity  Where between the poles SF stops localizing avoidance:
-             SF over ALPHA_BIAS_VALUES (plus SV as the pole) at SENS_DECAY.
-spectrum     The OGM spectrum itself: SF over CONTENT_SHARES (content_share
-             = how the total reward-learning rate alpha_w is split between
-             memory content and the bias; 1 = content-specific blame, 0 = the
-             pole, where only retrieval in general carries value), at
-             moderate trauma (SPECTRUM_VALENCE),
-             general-answer payoff SPECTRUM_GENERAL_REPORT and SENS_DECAY, with a
-             long measured phase (SPECTRUM_MEASURED) to see where each agent
-             settles. Main and sensitivity predate the merged axis
-             and are parameterised by alpha_bias with content learning at
-             alpha_w (content_share = 1 is alpha_bias = 0 there too).
+Every agent is a successor-feature learner (FeatureAgent) placed on one
+axis, content_share: how the total reward-learning rate alpha_w is split
+between memory content (alpha_content = share x alpha_w) and the bias
+feature, "retrieval in general" (alpha_bias = (1 - share) x alpha_w).
+1 = local credit (blame stays on content); 0 = global credit, where only
+retrieval in general carries value.
+
+main         The two ends of the spectrum (content share 1 vs 0) at strong
+             trauma. The notebook's main result uses DEFAULT_DECAY; the
+             other DECAY_RATES are a robustness check.
+sensitivity  Content shares (SENS_SHARES) at the main settings and
+             DEFAULT_DECAY: where between the ends avoidance stops staying
+             with the trauma's content. At this strong trauma the change
+             happens close to share 1, so the grid is finest there.
+spectrum     The same shares at moderate trauma (SPECTRUM_VALENCE),
+             general-answer payoff SPECTRUM_GENERAL_REPORT and DEFAULT_DECAY,
+             with a long measured phase (SPECTRUM_MEASURED) to see where
+             each agent settles.
 
 Conditions shared between experiments are run once. Every condition is
 (agent, alpha_bias, decay_rate, trauma_valence, general_report,
-alpha_content); alpha_content is None (= alpha_w) unless lowered. A spectrum
-point is stored as its (alpha_bias, alpha_content) pair, so it shares cached
-runs with any earlier condition that had the same rates. Main and
+alpha_content), agent always "SF"; alpha_content is None (= alpha_w) unless
+lowered. A content share is stored as its (alpha_bias, alpha_content) pair,
+so it shares cached runs with any earlier condition that had the same rates. Main and
 sensitivity use the default TRAUMA_VALENCE and GENERAL_REPORT. An experiment
 may also override the measured-phase length; such runs carry it in their file
 name and in the run_length column, so they never mix with 600-trial runs.
@@ -45,12 +48,12 @@ trials.csv   one row per retrieval, for every condition whose runs exist
              phase (warmup / measured), trial, cue (trauma / other), outcome
              (specific / general), stop_cause, length, reward,
              trauma_encounter, alpha_content (content-feature learning
-             rate; 0 for SV), content_share (alpha_content / (alpha_bias +
-             alpha_content); 0 for SV), on_spectrum (True for SV and for SF
-             runs whose two rates sum to alpha_w), run_length (measured trials in that run),
+             rate), content_share (alpha_content / (alpha_bias +
+             alpha_content)), on_spectrum (True when the two rates sum to
+             alpha_w), run_length (measured trials in that run),
              and - measured trials only - w_bias (the
-             agent's "retrieval in general" weight; SV's single value) and
-             w_trauma (mean weight of the trauma group's features; SF only).
+             agent's "retrieval in general" weight) and
+             w_trauma (mean weight of the trauma group's features).
 params.json  the configuration below, so the notebook can label everything.
 toy/toy.json (--toy) the same model on a small network (TOY): 6 groups of
              6 events plus a trauma group, growing by one group every
@@ -123,10 +126,13 @@ CONFIG = {
     "trauma_valence": -50,
     "p_trauma_cue": 0.25,
     # experiments
-    "decay_rates": [0, 0.01, 0.02],
-    "alpha_bias_values": [0, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.1],
-    "sens_decay": 0.01,
+    # value decay: every learned reward weight shrinks by this fraction per
+    # retrieval (half-life ~69 retrievals at 0.01). Slow against learning
+    # (alpha_w) and the gap between trauma encounters, fast against a run.
+    "default_decay": 0.01,
+    "decay_rates": [0, 0.01, 0.02],     # robustness check (main experiment)
     "n_seeds": 10,
+    "sens_shares": [1, 0.99, 0.975, 0.95, 0.9, 0.8, 0.75, 0.5, 0],
     "content_shares": [1, 0.75, 0.5, 0.3, 0.2, 0.1, 0.05, 0],
     "spectrum_valence": -10,
     "spectrum_general_report": 1,
@@ -185,17 +191,18 @@ def share_rates(share, alpha_w):
 def experiments(cfg):
     """{experiment: (conditions, n_seeds, measured)}. A condition is
     (agent, alpha_bias, decay_rate, trauma_valence, general_report,
-    alpha_content); alpha_bias is None for SV, which has no separate bias
-    rate, and alpha_content is None for the default (alpha_w). measured is
-    the length of the measured phase for that experiment's runs."""
-    tv, sr, d0 = cfg["trauma_valence"], cfg["general_report"], cfg["sens_decay"]
-    main = [(a, ab, d, tv, sr, None) for d in cfg["decay_rates"] for a, ab in (("SV", None), ("SF", 0))]
-    sens = [("SV", None, d0, tv, sr, None)] + [("SF", ab, d0, tv, sr, None) for ab in cfg["alpha_bias_values"]]
+    alpha_content); alpha_content is None for the default (alpha_w).
+    measured is the length of the measured phase for that experiment's runs."""
+    tv, sr, d0 = cfg["trauma_valence"], cfg["general_report"], cfg["default_decay"]
+
+    def cond(share, decay, valence, payoff):
+        ab, ac = share_rates(share, cfg["alpha_w"])
+        return ("SF", ab, decay, valence, payoff, ac)
+
+    main = [cond(c, d, tv, sr) for d in cfg["decay_rates"] for c in (1, 0)]
+    sens = [cond(c, d0, tv, sr) for c in cfg["sens_shares"]]
     spv, sps = cfg["spectrum_valence"], cfg["spectrum_general_report"]
-    spectrum = [("SF", *share_rates(c, cfg["alpha_w"]), d0, spv, sps) for c in cfg["content_shares"]]
-    # Share 0 is the pole. SV is not included: it learns value like share 0
-    # but cannot tell memories apart in psi either.
-    spectrum = [(a, ab, d, v, s, ac) for a, ab, ac, d, v, s in spectrum]
+    spectrum = [cond(c, d0, spv, sps) for c in cfg["content_shares"]]
     m = cfg["measured"]
     return {"main": (main, cfg["n_seeds"], m), "sensitivity": (sens, cfg["n_seeds"], m),
             "spectrum": (spectrum, cfg["spectrum_seeds"], cfg["spectrum_measured"])}
@@ -219,16 +226,13 @@ def run_one(job, observe=None):
                        general_report=general_report, event_report=cfg["event_report"])
     kw = dict(alpha_psi=cfg["alpha_psi"], alpha_w=cfg["alpha_w"], gamma=cfg["gamma"],
               temp=cfg["temp"], decay_rate=decay)
-    if agent_name == "SV":
-        agent = model.SingleValueAgent(env, **kw)
-    else:
-        agent = model.FeatureAgent(env, alpha_bias=alpha_bias, alpha_content=alpha_content, **kw)
+    agent = model.FeatureAgent(env, alpha_bias=alpha_bias, alpha_content=alpha_content, **kw)
     sim = model.Simulator(agent, env)
     run_kw = dict(time=cfg["trace_time"], delta=cfg["delta"])
 
     base = {"agent": agent_name, "alpha_bias": alpha_bias, "decay_rate": decay,
             "trauma_valence": trauma_valence, "general_report": general_report, "seed": seed,
-            "alpha_content": 0.0 if agent_name == "SV" else agent.alpha_content,
+            "alpha_content": agent.alpha_content,
             "run_length": cfg["measured"]}
     rows = []
 
@@ -403,7 +407,7 @@ def snapshot_run(job):
     taken just after those retrievals."""
     share, seed, cfg = job
     ab, ac = share_rates(share, cfg["alpha_w"])
-    cond = ("SF", ab, cfg["sens_decay"], cfg["spectrum_valence"], cfg["spectrum_general_report"], ac)
+    cond = ("SF", ab, cfg["default_decay"], cfg["spectrum_valence"], cfg["spectrum_general_report"], ac)
     run_cfg = {**cfg, "measured": cfg["spectrum_measured"]}
     times, k = sorted(cfg["snapshot_times"]), cfg["snapshot_walks"]
     shots = {}
@@ -633,16 +637,13 @@ def main():
     # runs cached before run_length existed are default-length runs
     trials["run_length"] = trials.get("run_length", np.nan)
     trials["run_length"] = trials["run_length"].fillna(cfg["measured"]).astype(int)
-    # runs cached before alpha_content existed: SF learned content at alpha_w,
-    # SV has no content features
+    # runs cached before alpha_content existed learned content at alpha_w
     trials["alpha_content"] = trials.get("alpha_content", np.nan)
-    trials["alpha_content"] = trials["alpha_content"].fillna(
-        trials["agent"].map({"SV": 0.0}).fillna(cfg["alpha_w"]))
-    # position on the merged spectrum; only meaningful where on_spectrum
-    total = trials["alpha_bias"].fillna(0) + trials["alpha_content"]
-    trials["content_share"] = np.where(trials["agent"] == "SV", 0.0,
-                                       (trials["alpha_content"] / total.where(total > 0)).round(10))
-    trials["on_spectrum"] = (trials["agent"] == "SV") | np.isclose(total, cfg["alpha_w"])
+    trials["alpha_content"] = trials["alpha_content"].fillna(cfg["alpha_w"])
+    # position on the spectrum; only meaningful where on_spectrum
+    total = trials["alpha_bias"] + trials["alpha_content"]
+    trials["content_share"] = (trials["alpha_content"] / total.where(total > 0)).round(10)
+    trials["on_spectrum"] = np.isclose(total, cfg["alpha_w"])
     trials.to_csv(os.path.join(out_dir, "trials.csv"), index=False)
     with open(os.path.join(out_dir, "params.json"), "w") as f:
         json.dump({**cfg, "config_hash": digest}, f, indent=2)
