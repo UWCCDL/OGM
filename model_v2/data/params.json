@@ -3,13 +3,14 @@
   "num_groups": 5,
   "group_features": 3,
   "max_assoc_strength": 5.0,
-  "trauma_boost": 1,
-  "general_report": 0.5,
-  "event_report": 0.5,
+  "trauma_boost": 0,
+  "choice": "softmax",
+  "choice_temp": 1.0,
   "trace_time": 0.1,
   "delta": 20,
   "max_steps": 50,
   "levels": 2,
+  "stop_rule": "value_positive",
   "cue_reward": "none",
   "alpha_psi": 0.1,
   "alpha_w": 0.1,
@@ -26,7 +27,7 @@
     0.02
   ],
   "n_seeds": 10,
-  "sens_shares": [
+  "spectrum_shares": [
     1,
     0.99,
     0.975,
@@ -37,43 +38,40 @@
     0.5,
     0
   ],
-  "content_shares": [
+  "spectrum_valences": [
+    -50
+  ],
+  "runlength_shares": [
     1,
+    0.9,
+    0.8,
     0.75,
-    0.5,
-    0.3,
-    0.2,
-    0.1,
-    0.05,
     0
   ],
-  "spectrum_valence": -10,
-  "spectrum_general_report": 1,
-  "spectrum_measured": 1500,
-  "spectrum_seeds": 10,
+  "long_measured": 1500,
   "snapshot_runs": [
     [
-      0.2,
-      5
+      1,
+      0
     ],
     [
-      0.1,
-      4
+      0.95,
+      0
     ],
     [
-      0.1,
-      1
+      0.9,
+      0
     ],
     [
-      0.05,
-      4
+      0,
+      0
     ]
   ],
   "snapshot_times": [
     0,
+    150,
     300,
-    700,
-    1400
+    550
   ],
   "snapshot_walks": 5,
   "snapshot_old_groups": [
@@ -82,5 +80,5 @@
     150
   ],
   "snapshot_group_links": 4,
-  "config_hash": "ead9312e56"
+  "config_hash": "7d2b2833eb"
 }

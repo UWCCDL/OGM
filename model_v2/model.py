@@ -4,9 +4,10 @@ Retrieval is a walk through an associative memory network (Memory) of
 specific events organised in groups (general events). Each retrieval starts
 at the general level - the cue, which names a general event - and can
 descend into the cued group's events and on through the network. At every
-step an RL agent weighs the value of searching on against the payoff of
-reporting what is in mind now, so each retrieval ends as a specific memory
-(stopped at an event) or a general one (stopped at the cue). The model
+step an RL agent decides whether searching on is worth it: it keeps going
+while it expects the memories ahead to pay (their rewards add up to more
+than 0), and stops otherwise. Each retrieval ends as a specific memory (stopped at an event) or a general one
+(stopped at the cue). The model
 separates specific from non-specific retrieval only: an omission counts as a
 general answer.
 
@@ -34,19 +35,19 @@ class Memory:
     def __init__(self, n, rewards, state=None, thres=0,
                  n_features=50, features_per_node=5, num_groups=0, group_features=0,
                  max_assoc_strength=1.6, sigma=0.1, var=1, trauma=(None, 0),
-                 general_report=0.5, event_report=0.5):
+                 choice="proportional", choice_temp=1.0):
         self.n_features = n_features
+        # How spreading activation picks the next memory among the neighbours
+        # above threshold: "proportional" draws in proportion to raw
+        # activation (the original rule); "softmax" draws in proportion to
+        # exp(activation / choice_temp), ACT-R's noisy-max rule, which depends
+        # only on differences in activation.
+        self.choice = choice
+        self.choice_temp = choice_temp
         self.features_per_node = features_per_node
         self.group_features = group_features
         self.max_assoc_strength = max_assoc_strength
         self.var = var
-        # Payoff of *stopping and reporting* what is in mind (the stop
-        # option the agent weighs against searching on), distinct from the
-        # rewards above, which are what the agent experiences on *visiting* a
-        # memory. Stopping at the cue is a general answer (general_report),
-        # stopping at an event a specific one (event_report).
-        self.general_report = general_report
-        self.event_report = event_report
 
         # Memory hierarchy (Conway's Self-Memory System), two levels: each
         # group is a general event and its member nodes are specific events.
@@ -390,13 +391,6 @@ class Memory:
         has been reached, otherwise the current node's features."""
         return self.cue if self.state is None else self.node_features[self.state]
 
-    def report_value(self):
-        """Payoff of stopping now: general_report at the cue (a general
-        answer), event_report at an event node (a specific answer)."""
-        if self.state is None:
-            return self.general_report
-        return self.event_report
-
     def _cue_strength(self, features):
         """Fan-effect strength from the cue to a node (same S_ji formula as
         _edge_weight, without the structural edge noise)."""
@@ -433,6 +427,9 @@ class Memory:
                 activations.append(0)
         if sum(activations) == 0:
             return False
+        if self.choice == "softmax":
+            top = max(a for a in activations if a > 0)
+            activations = [math.exp((a - top) / self.choice_temp) if a > 0 else 0 for a in activations]
         next_state = random.choices(neighbors, weights=activations, k=1)[0]
         self.graph[next_state] = self.graph[next_state] + [1]
         if self.state is not None:
@@ -467,21 +464,22 @@ class FeatureAgent:
       features (specific). bias=False drops it; content=False drops the
       memory-content features instead, leaving the bias alone - see
       SingleValueAgent.
-    * R_GEN / R_SPEC are terminal "reported a general / specific memory"
-      pseudo-states. Their weights learn the report payoffs and psi carries
-      them, so the value of searching includes the payoff retrieval is
-      expected to end with.
 
     Two successor matrices: psi is the on-policy SR (target
-    phi(s) + gamma * psi(s'), or phi(s) + gamma * phi(R) when retrieval ends
-    with a report at s); psi_c is the successor representation *given the
-    agent continues* (target gamma * psi(s'), learned only on transitions
-    where it continued), so w @ psi_c(s) is the value of continuing, without
-    the payoff of stopping at s mixed in.
+    phi(s) + gamma * psi(s'), or phi(s) when retrieval ends at s); psi_c is
+    the successor representation *given the agent continues* (target
+    gamma * psi(s'), learned only on transitions where it continued), so
+    w @ psi_c(s) is the value of continuing: the memory rewards the agent
+    expects to collect if it searches on from s.
+
+    Stop rule: the agent searches on while that value is positive (policy).
+    Stopping pays nothing, wherever the agent stands - at the cue (a general
+    answer) or on a memory (a specific one) - so neither kind of answer is
+    preferred for itself.
     """
 
-    BIAS, R_GEN, R_SPEC = 0, 1, 2
-    N_AGENT = 3
+    BIAS = 0
+    N_AGENT = 1
 
     def __init__(self, network, alpha_psi=0.1, alpha_w=0.1, gamma=0.9, temp=0.1, decay_rate=0.0,
                  bias=True, content=True, alpha_bias=None, alpha_content=None,
@@ -513,8 +511,7 @@ class FeatureAgent:
         # None -> alpha_w. With alpha_bias = alpha_w, lowering it walks the
         # agent toward global credit; at 0 only the bias carries value, as in
         # SingleValueAgent, though psi still learns from content (so search
-        # length and report odds can still differ between groups). The
-        # report-payoff weights (R_GEN / R_SPEC) always learn at alpha_w.
+        # length and stop odds can still differ between groups).
         self.alpha_content = alpha_w if alpha_content is None else alpha_content
         self.gamma = gamma
         self.temp = temp
@@ -546,17 +543,11 @@ class FeatureAgent:
     def _learn_w(self, idx, target):
         """Delta-rule update of the reward weights of the active features idx
         toward target: each gets the same prediction error, scaled by its own
-        learning rate (alpha_bias for the bias, alpha_w for the report
-        payoffs, alpha_content for memory-content features)."""
+        learning rate (alpha_bias for the bias, alpha_content for
+        memory-content features)."""
         err = target - self.w[idx].sum()
         for i in idx:
-            if i == self.BIAS:
-                rate = self.alpha_bias
-            elif i < self.N_AGENT:
-                rate = self.alpha_w
-            else:
-                rate = self.alpha_content
-            self.w[i] += rate * err
+            self.w[i] += (self.alpha_bias if i == self.BIAS else self.alpha_content) * err
 
     def _phi(self, idx):
         v = np.zeros(len(self.w)); v[idx] = 1.0; return v
@@ -582,17 +573,16 @@ class FeatureAgent:
             self.psi_c = np.pad(self.psi_c, ((0, pad), (0, pad)))
             self.w = np.pad(self.w, (0, pad))
 
-    def policy(self, r, report=0.0):
+    def policy(self, r):
         """Decide whether to keep searching (True) or stop here (False).
 
-        Continue with probability sigmoid((value of continuing - report) /
-        temp), where report is the payoff of stopping here and reporting what
-        is in mind (Memory.report_value(): general_report at the cue,
-        event_report at an event). r is the reward of the memory in mind, or
-        None at the cue: no memory is experienced there, so no reward is
-        learned for it (the bias stays the reward common to *memories*). The
-        move from the cue to the first event is still learned in psi, and a
-        general answer still teaches its payoff (end_retrieval)."""
+        Continue with probability sigmoid(value of continuing / temp): the
+        agent searches on while it expects the memories ahead to pay, and
+        stopping pays nothing. r is the reward of the memory
+        in mind, or None at the cue: no memory is experienced there, so no
+        reward is learned for it (the bias stays the reward common to
+        *memories*). The move from the cue to the first event is still
+        learned in psi."""
         self._grow_to(self._n_needed())
         i1 = self._idx(self.network.current_features())
         if self._prev is not None:
@@ -605,14 +595,14 @@ class FeatureAgent:
 
         # Value of continuing: the continue-conditional SR.
         q = self.w @ self._psi_c_of(i1)
-        x = (q - report) / self.temp
+        x = q / self.temp
         # For very negative x, e ** (-x) overflows; the sigmoid is ~0 there.
         recall = x >= -50 and 1 / (1 + np.e ** (-x)) > random.random()
         self._current = (i1, r)
         self._prev = (i1, r) if recall else None
         return recall
 
-    def p_continue(self, features, report):
+    def p_continue(self, features):
         """(value of continuing, probability policy() would continue) from a
         state with these features - the same formula as policy(), but with
         no learning, no randomness and no change to the agent, so it can be
@@ -620,35 +610,29 @@ class FeatureAgent:
         not allocated yet count as zero, as they would in policy()."""
         idx = [i for i in self._idx(features) if i < len(self.w)]
         q = float(self.w @ self._psi_c_of(idx))
-        x = (q - report) / self.temp
+        x = q / self.temp
         return q, (0.0 if x < -50 else float(1 / (1 + np.exp(-x))))
 
-    def end_retrieval(self, payoff, outcome=None):
-        """Learn from how the retrieval ended (outcome "general" or
-        "specific"): the state it ended on is terminal - psi learns that it
-        leads to the matching report pseudo-state, that pseudo-state's weight
-        learns the payoff, and its own reward is learned unless it is the cue
-        (reward None; see policy). Also clears pending state so no transition
-        is learned across retrievals."""
+    def end_retrieval(self):
+        """Learn from how the retrieval ended: the state it ended on is
+        terminal - psi learns that nothing follows it, and its own reward is
+        learned unless it is the cue (reward None; see policy). Stopping pays
+        nothing. Also clears pending state so no transition is learned across
+        retrievals."""
         cur = self._current
         self._prev = None
         self._current = None
-        if payoff is None or cur is None:
+        if cur is None:
             return
         i1, r = cur
-        rep = self.R_GEN if outcome == "general" else self.R_SPEC
-        target = self._phi(i1)
-        target[rep] += self.gamma
-        self.psi[i1] += self.alpha_psi * (target - self._psi_of(i1))
+        self.psi[i1] += self.alpha_psi * (self._phi(i1) - self._psi_of(i1))
         if r is not None:
             self._learn_w(i1, r)
-        self._learn_w([rep], payoff)
 
     def decay(self):
         """Relax the learned reward weights back toward zero (value decay),
         analogous to Memory.decay's aging of activation traces. Only w (the
-        reward weight per feature, including the bias and report payoffs)
-        decays - psi (the learned
+        reward weight per feature, including the bias) decays - psi (the learned
         successor-feature dynamics) is left untouched, playing the same role
         the graph's edge structure plays for Memory.decay: structural
         knowledge that doesn't fade just because reward associations do."""
@@ -661,7 +645,7 @@ class SingleValueAgent(FeatureAgent):
     A FeatureAgent whose state representation is the bias feature alone, so
     every memory (and the cue) looks the same and the agent holds one value
     of searching. It shares everything else with the successor-feature agent
-    - TD rule, gamma, learning rates, report-payoff learning, decay - so the
+    - TD rule, gamma, learning rates, decay - so the
     SV vs SF comparison differs only in whether value can attach to memory
     content. Like global credit (content_share = 0), content
     carries no value, only "retrieval in general" does. (The v1 Agent, with
@@ -712,12 +696,10 @@ class Simulator:
     def warm_up(self, n, max_steps, **run_kwargs):
         """Healthy retrieval history before trauma onset.
 
-        Runs n retrievals under the original stop rule (reporting=False: no
-        report option, so stopping is worth 0 everywhere). A fresh agent,
-        whose value starts at 0, then still searches past the general level
-        about half the time and learns what specific memories are worth -
-        under the report option it would settle at the general level and never
-        learn (an OGM-like pattern with no trauma behind it).
+        Runs n retrievals with no trauma in the network, under the same stop
+        rule as afterwards. A fresh agent, whose value starts at 0, searches
+        past the general level about half the time at first and learns what
+        specific memories are worth.
 
         Build the network *without* a trauma memory, call this, then add the
         trauma (e.g. ``network.add_memories(20, trauma=-50)``) before the
@@ -725,16 +707,14 @@ class Simulator:
         Warm-up trials are moved to ``self.warmup`` (a dict keyed by the LOGS
         names) so record / outcomes / etc. hold only post-onset retrievals.
         """
-        self.run(n, max_steps, reporting=False, **run_kwargs)
+        self.run(n, max_steps, **run_kwargs)
         self.warmup = {name: getattr(self, name) for name in self.LOGS}
         self._reset_logs()
 
-    def retrieve(self, max_steps, frame_index=0, output_dir=None, cue=None,
-                 reporting=True):
+    def retrieve(self, max_steps, frame_index=0, output_dir=None, cue=None):
         """One cued retrieval. The response is whatever node is in mind when
         the search ends, scored by its level in the hierarchy; see __init__
-        for the outcome and stop-cause codes. reporting=False turns the report
-        option off (stopping worth 0 everywhere, the original rule)."""
+        for the outcome and stop-cause codes."""
         import os
         import matplotlib.pyplot as plt
 
@@ -758,8 +738,7 @@ class Simulator:
                 total_reward += r
             # Stopping ends the search on the current node - no further hop
             # (and so no trace strengthening of a node that was never visited).
-            report = self.network.report_value() if reporting else 0.0
-            if not self.agent.policy(r, report):
+            if not self.agent.policy(r):
                 cause = "agent_stop"
                 break
             if len(self.states_visited) >= max_steps:
@@ -776,13 +755,8 @@ class Simulator:
         trial = {"cue_group": self.network.cue_group, "response": response,
                  "outcome": outcome, "stop_cause": cause}
 
-        # Report payoff for whatever was reported, so the agent learns what
-        # answering is worth. Delivered in warm-up too: reporting=False only
-        # removes the stop option from the decision.
-        payoff = self.network.report_value()
-        trial["payoff"] = payoff
         if hasattr(self.agent, "end_retrieval"):
-            self.agent.end_retrieval(payoff, outcome)
+            self.agent.end_retrieval()
 
         if output_dir is not None:
             fig, ax = plt.subplots(figsize=(8, 6))
@@ -801,10 +775,10 @@ class Simulator:
 
     def run(self, n, max_steps, decay=True, time=10, print_message=False,
             delta=None, add_freq=1, a=1, trauma=False, trauma_freq=1, visualize=False,
-            output_dir="retrieval_frames", cue=None, reporting=True):
+            output_dir="retrieval_frames", cue=None):
         """cue: None draws a random group as the cue on every retrieval; an
         int cues that group id every time (e.g. 0 for the trauma group).
-        reporting: see retrieve; warm_up runs with it off."""
+        """
         import os
 
         if visualize:
@@ -819,7 +793,6 @@ class Simulator:
                 frame_index=frame_index,
                 output_dir=output_dir if visualize else None,
                 cue=cue,
-                reporting=reporting,
             )
             self.cue_groups.append(trial["cue_group"])
             self.responses.append(trial["response"])

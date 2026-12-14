@@ -3,8 +3,8 @@
 Protocol (every run)
 --------------------
 1. Build a memory network with no trauma memory.
-2. Healthy warm-up: WARMUP retrievals under the original stop rule (no report
-   option), so the agent learns what specific memories are worth.
+2. Healthy warm-up: WARMUP retrievals with no trauma in the network, so the
+   agent learns what specific memories are worth.
 3. Trauma onset: a new 20-memory group whose first memory has valence
    TRAUMA_VALENCE.
 4. MEASURED retrievals. Each is cued by the trauma group with probability
@@ -22,21 +22,22 @@ retrieval in general carries value.
 main         The two ends of the spectrum (content share 1 vs 0) at strong
              trauma. The notebook's main result uses DEFAULT_DECAY; the
              other DECAY_RATES are a robustness check.
-sensitivity  Content shares (SENS_SHARES) at the main settings and
-             DEFAULT_DECAY: where between the ends avoidance stops staying
-             with the trauma's content. At this strong trauma the change
-             happens close to share 1, so the grid is finest there.
-spectrum     The same shares at moderate trauma (SPECTRUM_VALENCE),
-             general-answer payoff SPECTRUM_GENERAL_REPORT and DEFAULT_DECAY,
-             with a long measured phase (SPECTRUM_MEASURED) to see where
-             each agent settles.
+spectrum     Content shares (SPECTRUM_SHARES) at the main settings (MEASURED,
+             DEFAULT_DECAY) for each trauma valence in
+             SPECTRUM_VALENCES: where along content share runs tip into OGM.
+             At the main trauma (-50) the tipping happens close to share 1,
+             so the grid is finest there. Adding milder valences explores
+             how the tipping point depends on severity.
+runlength    A few of those shares (RUNLENGTH_SHARES) with a longer measured
+             phase (LONG_MEASURED retrievals): does time in OGM depend on how
+             long the runs are, and does relapse repeat? Same seeds, so each
+             run continues the matching 600-retrieval run exactly.
 
 Conditions shared between experiments are run once. Every condition is
-(agent, alpha_bias, decay_rate, trauma_valence, general_report,
-alpha_content), agent always "SF"; alpha_content is None (= alpha_w) unless
-lowered. A content share is stored as its (alpha_bias, alpha_content) pair,
-so it shares cached runs with any earlier condition that had the same rates. Main and
-sensitivity use the default TRAUMA_VALENCE and GENERAL_REPORT. An experiment
+(agent, alpha_bias, decay_rate, trauma_valence, alpha_content), agent always
+"SF"; alpha_content is None (= alpha_w) unless lowered. A content share is stored as its (alpha_bias, alpha_content) pair,
+so it shares cached runs with any earlier condition that had the same rates. Main uses
+the default TRAUMA_VALENCE. An experiment
 may also override the measured-phase length; such runs carry it in their file
 name and in the run_length column, so they never mix with 600-trial runs.
 
@@ -44,7 +45,7 @@ Output (in data/, or data_quick/ with --quick)
 ------
 trials.csv   one row per retrieval, for every condition whose runs exist
              (so --only adds to it rather than replacing it): agent,
-             alpha_bias, decay_rate, trauma_valence, general_report, seed,
+             alpha_bias, decay_rate, trauma_valence, seed,
              phase (warmup / measured), trial, cue (trauma / other), outcome
              (specific / general), stop_cause, length, reward,
              trauma_encounter, alpha_content (content-feature learning
@@ -61,8 +62,8 @@ toy/toy.json (--toy) the same model on a small network (TOY): 6 groups of
              seeds. Holds the network's structure, every run's outcomes, the
              network state (memory strength and P(continue) per node)
              averaged over seeds at TOY times, and a few example paths.
-network/snapshots.json   (--snapshots) a few spectrum runs (SNAPSHOT_RUNS:
-             content_share, seed) re-run with the same seed and inspected at
+network/snapshots.json   (--snapshots) a few spectrum runs at the main settings
+             (SNAPSHOT_RUNS: content_share, seed) re-run with the same seed and inspected at
              SNAPSHOT_TIMES: the agent's probability of continuing at each
              node (and at the cue) of the trauma group, SNAPSHOT_OLD_GROUPS and the
              newest group, plus the paths of the next SNAPSHOT_WALKS
@@ -107,13 +108,20 @@ CONFIG = {
     "num_groups": 5,
     "group_features": 3,
     "max_assoc_strength": 5.0,
-    "trauma_boost": 1,          # extra activation of trauma memories in spreading activation
-    "general_report": 0.5,      # payoff of a general answer (stopping at the cue)
-    "event_report": 0.5,        # payoff of reporting a specific memory
+    # extra activation of the trauma memory in spreading activation (an odds
+    # ratio of e**boost under softmax). Off: the trauma is as accessible as its
+    # links and memory strength make it; a boost only moves the threshold
+    # along content share, like trauma severity.
+    "trauma_boost": 0,
+    # spreading activation picks the next memory by softmax over activation
+    # (ACT-R's noisy-max rule; depends only on differences in activation)
+    "choice": "softmax",
+    "choice_temp": 1.0,
     "trace_time": 0.1,          # Memory.decay time step per retrieval
     "delta": 20,                # new memories (one new group) added per retrieval
     "max_steps": 50,
     "levels": 2,                # response levels: specific vs general (omissions count as general)
+    "stop_rule": "value_positive",  # model version: search on while searching is expected to pay; no cost or payoffs
     "cue_reward": "none",       # stopping at the cue teaches no reward (the cue is not a memory)
     # agent
     "alpha_psi": 0.1,
@@ -132,16 +140,14 @@ CONFIG = {
     "default_decay": 0.01,
     "decay_rates": [0, 0.01, 0.02],     # robustness check (main experiment)
     "n_seeds": 10,
-    "sens_shares": [1, 0.99, 0.975, 0.95, 0.9, 0.8, 0.75, 0.5, 0],
-    "content_shares": [1, 0.75, 0.5, 0.3, 0.2, 0.1, 0.05, 0],
-    "spectrum_valence": -10,
-    "spectrum_general_report": 1,
-    "spectrum_measured": 1500,
-    "spectrum_seeds": 10,
-    # network snapshots (--snapshots): spectrum runs re-run with the same
-    # seed, inspected at these measured-phase times (retrievals done)
-    "snapshot_runs": [[0.2, 5], [0.1, 4], [0.1, 1], [0.05, 4]],   # [content_share, seed]
-    "snapshot_times": [0, 300, 700, 1400],
+    "spectrum_shares": [1, 0.99, 0.975, 0.95, 0.9, 0.8, 0.75, 0.5, 0],
+    "spectrum_valences": [-50],     # trauma severity; add milder values (e.g. -25, -10) to explore it
+    "runlength_shares": [1, 0.9, 0.8, 0.75, 0],   # run-length check
+    "long_measured": 1500,
+    # network snapshots (--snapshots): spectrum runs at the main settings re-run
+    # with the same seed, inspected at these measured-phase times (retrievals done)
+    "snapshot_runs": [[1, 0], [0.95, 0], [0.9, 0], [0, 0]],   # [content_share, seed]
+    "snapshot_times": [0, 150, 300, 550],
     "snapshot_walks": 5,            # retrievals recorded after each snapshot time
     "snapshot_old_groups": [0, 75, 150],   # pre-trauma groups shown (ids; 0-4 initial, then warm-up)
     "snapshot_group_links": 4,      # group-level network: strongest links kept per group
@@ -150,14 +156,14 @@ CONFIG = {
 # Toy network (--toy): the same model on a small, fixed network, to illustrate
 # what content share does to retrieval and to the network itself. Smaller
 # network, shorter searches: the numbers differ from the main runs, the
-# direction should not.
+# direction should not. Trauma valence and decay match the main settings.
 TOY = {
     "groups": 6, "events": 6,       # 6 groups of 6 events, plus the trauma group (6 events)
     "group_features": 3, "n_features": 30, "features_per_node": 4,
     "max_assoc_strength": 5.0, "max_steps": 15,
     "warmup": 150, "measured": 600, "p_trauma_cue": 0.25,
-    "trauma_valence": -10, "general_report": 1.0, "event_report": 0.5, "trauma_boost": 1,
-    "trace_time": 0.1, "decay_rate": 0.01,
+    "trauma_valence": -50, "trauma_boost": 0,
+    "trace_time": 0.1, "decay_rate": 0.01, "choice": "softmax", "choice_temp": 1.0,
     "content_shares": [1, 0.5, 0.2, 0.1, 0],
     "seeds": 40,
     "net_seed": 7,                  # the network (incl. the trauma group) is the same in every run
@@ -167,16 +173,16 @@ TOY = {
 }
 
 QUICK = {"warmup": 10, "measured": 20, "n_seeds": 2,
-         "spectrum_measured": 40, "spectrum_seeds": 1,
-         "snapshot_times": [0, 10, 20, 30], "snapshot_old_groups": [0, 3, 8]}
+         "snapshot_times": [0, 5, 10, 15], "snapshot_old_groups": [0, 3, 8],
+         "long_measured": 40}
 
 # Settings that change what a single run does (the cache key). Experiment
-# design lists, seed counts and the per-condition trauma_valence /
-# general_report are not part of it. "levels" marks the model version.
-RUN_KEYS = ["levels", "cue_reward", "n_memories", "num_groups", "group_features", "max_assoc_strength",
-            "trauma_boost", "event_report", "trace_time", "delta", "max_steps",
+# design lists, seed counts and the per-condition trauma_valence are not part
+# of it. "levels" and "stop_rule" mark the model version.
+RUN_KEYS = ["levels", "stop_rule", "cue_reward", "n_memories", "num_groups", "group_features", "max_assoc_strength",
+            "trauma_boost", "choice", "choice_temp", "trace_time", "delta", "max_steps",
             "alpha_psi", "alpha_w", "gamma", "temp", "warmup", "measured", "p_trauma_cue"]
-EXPERIMENTS = ["main", "sensitivity", "spectrum"]
+EXPERIMENTS = ["main", "spectrum", "runlength"]
 
 
 def share_rates(share, alpha_w):
@@ -190,22 +196,21 @@ def share_rates(share, alpha_w):
 
 def experiments(cfg):
     """{experiment: (conditions, n_seeds, measured)}. A condition is
-    (agent, alpha_bias, decay_rate, trauma_valence, general_report,
-    alpha_content); alpha_content is None for the default (alpha_w).
-    measured is the length of the measured phase for that experiment's runs."""
-    tv, sr, d0 = cfg["trauma_valence"], cfg["general_report"], cfg["default_decay"]
+    (agent, alpha_bias, decay_rate, trauma_valence, alpha_content);
+    alpha_content is None for the default (alpha_w). measured is the length
+    of the measured phase for that experiment's runs."""
+    tv, d0 = cfg["trauma_valence"], cfg["default_decay"]
 
-    def cond(share, decay, valence, payoff):
+    def cond(share, decay, valence):
         ab, ac = share_rates(share, cfg["alpha_w"])
-        return ("SF", ab, decay, valence, payoff, ac)
+        return ("SF", ab, decay, valence, ac)
 
-    main = [cond(c, d, tv, sr) for d in cfg["decay_rates"] for c in (1, 0)]
-    sens = [cond(c, d0, tv, sr) for c in cfg["sens_shares"]]
-    spv, sps = cfg["spectrum_valence"], cfg["spectrum_general_report"]
-    spectrum = [cond(c, d0, spv, sps) for c in cfg["content_shares"]]
+    main = [cond(c, d, tv) for d in cfg["decay_rates"] for c in (1, 0)]
+    spectrum = [cond(c, d0, v) for v in cfg["spectrum_valences"] for c in cfg["spectrum_shares"]]
     m = cfg["measured"]
-    return {"main": (main, cfg["n_seeds"], m), "sensitivity": (sens, cfg["n_seeds"], m),
-            "spectrum": (spectrum, cfg["spectrum_seeds"], cfg["spectrum_measured"])}
+    runlength = [cond(c, d0, tv) for c in cfg["runlength_shares"]]
+    return {"main": (main, cfg["n_seeds"], m), "spectrum": (spectrum, cfg["n_seeds"], m),
+            "runlength": (runlength, cfg["n_seeds"], cfg["long_measured"])}
 
 
 def run_one(job, observe=None):
@@ -215,7 +220,7 @@ def run_one(job, observe=None):
     measured retrieval t + 1 (t = retrievals done so far) and once more at
     the end (t = measured). It must not draw random numbers or change the
     agent, so the run is identical with or without it."""
-    (agent_name, alpha_bias, decay, trauma_valence, general_report, alpha_content), seed, cfg = job
+    (agent_name, alpha_bias, decay, trauma_valence, alpha_content), seed, cfg = job
     random.seed(seed)
     np.random.seed(seed)
 
@@ -223,7 +228,7 @@ def run_one(job, observe=None):
                        num_groups=cfg["num_groups"], group_features=cfg["group_features"],
                        max_assoc_strength=cfg["max_assoc_strength"],
                        trauma=(None, cfg["trauma_boost"]),
-                       general_report=general_report, event_report=cfg["event_report"])
+                       choice=cfg["choice"], choice_temp=cfg["choice_temp"])
     kw = dict(alpha_psi=cfg["alpha_psi"], alpha_w=cfg["alpha_w"], gamma=cfg["gamma"],
               temp=cfg["temp"], decay_rate=decay)
     agent = model.FeatureAgent(env, alpha_bias=alpha_bias, alpha_content=alpha_content, **kw)
@@ -231,7 +236,7 @@ def run_one(job, observe=None):
     run_kw = dict(time=cfg["trace_time"], delta=cfg["delta"])
 
     base = {"agent": agent_name, "alpha_bias": alpha_bias, "decay_rate": decay,
-            "trauma_valence": trauma_valence, "general_report": general_report, "seed": seed,
+            "trauma_valence": trauma_valence, "seed": seed,
             "alpha_content": agent.alpha_content,
             "run_length": cfg["measured"]}
     rows = []
@@ -271,9 +276,9 @@ def run_file(runs_dir, cond, seed, length=None):
     """Per-run cache file. length is given only when it differs from the
     default measured phase (so the default runs keep their original names)."""
     f = lambda x: "None" if x is None else f"{x:g}"   # 0.0 and 0 name the same run
-    agent, ab, d, tv, gr, ac = (cond[0],) + tuple(f(x) for x in cond[1:])
-    tag = (f"_ac{ac}" if cond[5] is not None else "") + (f"_n{length}" if length else "")
-    return os.path.join(runs_dir, f"{agent}_ab{ab}_decay{d}_tv{tv}_gr{gr}{tag}_seed{seed}.csv")
+    agent, ab, d, tv, ac = (cond[0],) + tuple(f(x) for x in cond[1:])
+    tag = (f"_ac{ac}" if cond[4] is not None else "") + (f"_n{length}" if length else "")
+    return os.path.join(runs_dir, f"{agent}_ab{ab}_decay{d}_tv{tv}{tag}_seed{seed}.csv")
 
 
 def run_and_save(job):
@@ -290,7 +295,7 @@ def plan(args):
     if args.quick:
         cfg.update(QUICK)
     if args.seeds:
-        cfg["n_seeds"] = cfg["spectrum_seeds"] = args.seeds
+        cfg["n_seeds"] = args.seeds
     out_dir = os.path.join(HERE, "data_quick" if args.quick else "data")
     run_cfg = {k: cfg[k] for k in RUN_KEYS}
     digest = hashlib.sha1(json.dumps(run_cfg, sort_keys=True).encode()).hexdigest()[:10]
@@ -315,8 +320,8 @@ def plan(args):
 def _node_info(env, agent, n):
     """A memory's place in the network and what the agent would do there:
     q = value of continuing, p = probability of continuing rather than
-    reporting it as a specific memory."""
-    q, p = agent.p_continue(env.node_features[n], env.event_report)
+    stopping there with it as a specific answer."""
+    q, p = agent.p_continue(env.node_features[n])
     return {"id": n, "group": env.node_group[n],
             "trauma": n in env.trauma[0], "q": q, "p": p}
 
@@ -327,7 +332,7 @@ def landscape(env, agent, gids):
     general answer) and at each of its memories."""
     out = []
     for g in gids:
-        q, p = agent.p_continue(env.groups[g]["features"], env.general_report)
+        q, p = agent.p_continue(env.groups[g]["features"])
         out.append({"group": g, "cue_q": q, "cue_p": p,
                     "nodes": [_node_info(env, agent, n) for n in env.groups[g]["members"]]})
     return out
@@ -339,8 +344,8 @@ def all_groups(env, agent):
     events."""
     out = []
     for g, info in env.groups.items():
-        eq = [agent.p_continue(env.node_features[n], env.event_report)[0] for n in info["members"]]
-        out.append({"group": g, "cue_q": agent.p_continue(info["features"], env.general_report)[0],
+        eq = [agent.p_continue(env.node_features[n])[0] for n in info["members"]]
+        out.append({"group": g, "cue_q": agent.p_continue(info["features"])[0],
                     "event_q_mean": float(np.mean(eq)), "event_q_min": float(np.min(eq))})
     return out
 
@@ -407,8 +412,8 @@ def snapshot_run(job):
     taken just after those retrievals."""
     share, seed, cfg = job
     ab, ac = share_rates(share, cfg["alpha_w"])
-    cond = ("SF", ab, cfg["default_decay"], cfg["spectrum_valence"], cfg["spectrum_general_report"], ac)
-    run_cfg = {**cfg, "measured": cfg["spectrum_measured"]}
+    cond = ("SF", ab, cfg["default_decay"], cfg["trauma_valence"], ac)
+    run_cfg = cfg
     times, k = sorted(cfg["snapshot_times"]), cfg["snapshot_walks"]
     shots = {}
 
@@ -416,8 +421,7 @@ def snapshot_run(job):
         if t in times:
             newest = max(g for g in env.groups if g != tg)
             shots[t] = {"t": t, "trauma_group": tg, "newest_group": newest, "n_groups": len(env.groups),
-                        "w_bias": float(agent.w[agent.BIAS]), "w_gen": float(agent.w[agent.R_GEN]),
-                        "w_spec": float(agent.w[agent.R_SPEC]),
+                        "w_bias": float(agent.w[agent.BIAS]),
                         "groups": landscape(env, agent, [tg] + list(cfg["snapshot_old_groups"]) + [newest]),
                         "all_groups": all_groups(env, agent),
                         "edges": group_edges(env, [tg] + list(cfg["snapshot_old_groups"]) + [newest]),
@@ -429,7 +433,7 @@ def snapshot_run(job):
                 visited = set(path)
                 edges = [(u, v, float(w)) for u in visited for v, w in env.graph.adj(u).items()
                          if v in visited and u < v]
-                cue_q, cue_p = agent.p_continue(env.groups[sim.cue_groups[i]]["features"], env.general_report)
+                cue_q, cue_p = agent.p_continue(env.groups[sim.cue_groups[i]]["features"])
                 shots[t - k]["walks"].append({
                     "trial": i + 1, "cue_group": sim.cue_groups[i],
                     "cue": "trauma" if sim.cue_groups[i] == tg else "other",
@@ -451,7 +455,7 @@ def snapshots(cfg, out_dir, runs_dir, workers):
     with Pool(min(workers, len(jobs))) as pool:
         results = list(tqdm(pool.imap(snapshot_run, jobs), total=len(jobs), unit="run", desc="snapshots"))
     for r in results:
-        cached = run_file(runs_dir, r["cond"], r["seed"], cfg["spectrum_measured"])
+        cached = run_file(runs_dir, r["cond"], r["seed"], None)
         if os.path.exists(cached):
             c = pd.read_csv(cached)
             c = c.loc[c["phase"] == "measured", "outcome"].tolist()
@@ -478,7 +482,7 @@ def toy_network(T):
     env = model.Memory(n, {i: 1 for i in range(n)}, num_groups=T["groups"], group_features=T["group_features"],
                        n_features=T["n_features"], features_per_node=T["features_per_node"],
                        max_assoc_strength=T["max_assoc_strength"], trauma=(None, T["trauma_boost"]),
-                       general_report=T["general_report"], event_report=T["event_report"])
+                       choice=T.get("choice", "proportional"), choice_temp=T.get("choice_temp", 1.0))
     random.setstate(state)
 
     def seeded_add(seed, **kw):
@@ -517,9 +521,9 @@ def toy_run(job):
         st, pc = {}, {}
         for n in env.graph.node_indices():
             st[n] = strength(env, n)
-            pc[n] = agent.p_continue(env.node_features[n], env.event_report)[1]
+            pc[n] = agent.p_continue(env.node_features[n])[1]
         shots[t] = {"strength": st, "p": pc,
-                    "cue_p": {g: agent.p_continue(info["features"], env.general_report)[1]
+                    "cue_p": {g: agent.p_continue(info["features"])[1]
                               for g, info in env.groups.items()}}
 
     for t in range(T["measured"]):
