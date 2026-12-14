@@ -1,0 +1,5 @@
+.DS_Store
+.venv/
+# archived earlier versions, kept locally only
+model_v1/
+old/

@@ -4,80 +4,76 @@ Retrieval is a walk through an associative memory network (Memory) of
 specific events organised in groups (general events). Each retrieval starts
 at the general level - the cue, which names a general event - and can
 descend into the cued group's events and on through the network. At every
-step an RL agent decides whether searching on is worth it: it keeps going
-while it expects the memories ahead to pay (their rewards add up to more
-than 0), and stops otherwise. Each retrieval ends as a specific memory (stopped at an event) or a general one
-(stopped at the cue). The model
-separates specific from non-specific retrieval only: an omission counts as a
-general answer.
+step an RL agent (FeatureAgent) decides whether searching on is worth it: it
+keeps going while it expects the memories ahead to pay, and stops otherwise.
+A retrieval ends as a specific answer (stopped on a memory) or a general one
+(stopped at the cue); omissions count as general.
 
-Agents sit on one spectrum (FeatureAgent): a successor-feature learner whose
-content_share sets how its reward learning (total rate alpha_w) is split
-between memory content and "retrieval in general" (a bias feature active
-everywhere) - i.e. where the blame for an aversive memory lands.
+The agent's content_share sets where the blame for an aversive memory lands:
+how its reward learning (total rate alpha_w) is split between memory content
+and "retrieval in general" (a bias feature active everywhere).
 content_share = 1 (local credit) keeps value attached to content;
-content_share = 0 (global credit) lets only retrieval-in-general carry value. Value decay (decay_rate)
-lets learned avoidance fade. SingleValueAgent goes one step past global
-credit (no content in psi either); it is kept for comparison but not used in
-experiments.py.
+content_share = 0 (global credit) lets only retrieval in general carry value.
+Value decay (decay_rate) lets learned values fade.
 
 Simulator runs retrievals, including a healthy warm_up before trauma onset.
-experiments.py runs the experiments; analysis.ipynb visualises them.
+experiments.py runs the experiments; analysis.ipynb and network.ipynb show
+the results.
 """
-import random
-import rustworkx as rx
-import numpy as np
 import math
+import random
 from collections import Counter, defaultdict
+
+import numpy as np
+import rustworkx as rx
 
 
 class Memory:
-    def __init__(self, n, rewards, state=None, thres=0,
-                 n_features=50, features_per_node=5, num_groups=0, group_features=0,
-                 max_assoc_strength=1.6, sigma=0.1, var=1, trauma=(None, 0),
-                 choice="proportional", choice_temp=1.0):
+    """Associative memory network with a two-level hierarchy (Conway's
+    Self-Memory System): each group is a general event and its member nodes
+    are specific events. The general level has no node of its own: it is the
+    cue (the group's defining features), where every retrieval starts.
+
+    Each node carries a set of features: group_features exclusive to its
+    group plus random individual features from a pool of n_features. Edge
+    weights follow ACT-R's fan effect (_edge_weight). Each node's data is
+    its list of trace ages; memory strength (the base-level term of
+    activation) is ln(sum of age ** -0.5). Every ordinary memory pays reward
+    +1 when visited; a trauma memory pays its valence.
+    """
+
+    def __init__(self, n, n_features=50, features_per_node=5, num_groups=0, group_features=0,
+                 max_assoc_strength=1.6, sigma=0.1, var=1, thres=0, choice_temp=1.0):
         self.n_features = n_features
-        # How spreading activation picks the next memory among the neighbours
-        # above threshold: "proportional" draws in proportion to raw
-        # activation (the original rule); "softmax" draws in proportion to
-        # exp(activation / choice_temp), ACT-R's noisy-max rule, which depends
-        # only on differences in activation.
-        self.choice = choice
-        self.choice_temp = choice_temp
         self.features_per_node = features_per_node
         self.group_features = group_features
         self.max_assoc_strength = max_assoc_strength
-        self.var = var
+        self.var = var          # SD of the noise on structural edge weights
+        self.sigma = sigma      # SD of the noise on activation at each step
+        self.thres = thres      # activation a neighbour must exceed to be reachable
+        # Spreading activation picks the next memory in proportion to
+        # exp(activation / choice_temp) (ACT-R's noisy-max rule).
+        self.choice_temp = choice_temp
 
-        # Memory hierarchy (Conway's Self-Memory System), two levels: each
-        # group is a general event and its member nodes are specific events.
-        # The general level has no node of its own: it is the cue (the
-        # group's defining features), where every retrieval starts.
-        # node_level / node_group label every node; groups maps a group id to
-        # its defining features and member nodes.
-        self.node_level = {}
+        # node_group labels every node; groups maps a group id to its
+        # defining features and member nodes.
         self.node_group = {}
         self.groups = {}
         self.n_groups = num_groups
         self.cue = None
         self.cue_group = None
+        self.state = None
 
-        # Group-defining features live in their own index range, starting
-        # right after the general n_features pool, so they never collide
-        # with the randomly-sampled individual features below. total_features
-        # tracks how much of that combined space is allocated so far - it
-        # grows every time a new group is created (here or in add_memories).
+        # Group-defining features live in their own index range after the
+        # n_features pool, so they never collide with individual features.
+        # total_features grows each time a group is created.
         self.total_features = n_features
 
-        # Each node gets a random subset of the general feature vocabulary,
-        # plus - if it belongs to one of num_groups groups - group_features
-        # features exclusive to that group, which is what makes its
-        # connections to the rest of the group especially strong.
-        # feature_fan tracks, for every feature, how many nodes in the whole
-        # network currently carry it - this is the ACT-R "fan" used below.
+        # feature_fan counts, for every feature, how many nodes carry it (the
+        # ACT-R fan); feature_nodes indexes the nodes carrying each feature.
         self.node_features = {}
         self.feature_fan = Counter()
-        self.feature_nodes = defaultdict(list)  # feature -> nodes carrying it
+        self.feature_nodes = defaultdict(list)
         group_size = n // num_groups if num_groups else 0
         group_blocks = [self._new_group_features() for _ in range(num_groups)]
         for node in range(n):
@@ -90,7 +86,6 @@ class Memory:
             individual_count = max(features_per_node - len(group_feats), 0)
             feats = group_feats | set(random.sample(range(n_features), individual_count))
             self._set_features(node, feats)
-            self.node_level[node] = "event"
             self.node_group[node] = gid
 
         if group_features > 0:
@@ -98,34 +93,19 @@ class Memory:
                 members = [node for node in range(n) if self.node_group[node] == gid]
                 self.groups[gid] = {"features": set(group_feats), "members": members}
 
-        total = n
         graph = rx.PyGraph()
-        graph.add_nodes_from([[1]] * total)
+        graph.add_nodes_from([[1]] * n)
         edges = []
-        for i in range(total):
-            for j in range(i + 1, total):
+        for i in range(n):
+            for j in range(i + 1, n):
                 w = self._edge_weight(self.node_features[i], self.node_features[j])
                 if w is not None:
                     edges.append((i, j, w))
         graph.add_edges_from(edges)
-        # Normalise trauma[0] to a set so multiple nodes can be tracked.
-        raw_nodes = trauma[0]
-        if raw_nodes is None:
-            trauma_nodes = set()
-        elif isinstance(raw_nodes, int):
-            trauma_nodes = {raw_nodes}
-        else:
-            trauma_nodes = set(raw_nodes)
-        self.trauma = (trauma_nodes, trauma[1])
         self.graph = graph
-        self.state = state
-        self.thres = thres
         self.current_graph = graph.copy()
-        self.sigma = sigma
-        self.state = state
-        # Copy so add_memories never mutates the caller's dict (callers may
-        # reuse one rewards dict across environments).
-        self.rewards = dict(rewards)
+        self.rewards = {i: 1 for i in range(n)}
+        self.trauma_nodes = set()
 
     def _set_features(self, idx, feats):
         """Give node idx its feature set, updating the fan counts and the
@@ -145,14 +125,11 @@ class Memory:
     def _edge_weight(self, features_a, features_b):
         """ACT-R fan-effect strength of association between two feature sets.
 
-        For each feature shared by both nodes, the associative strength is
-        S_ji = max_assoc_strength - ln(fan(feature)), where fan(feature) is
-        the number of nodes across the whole network currently carrying that
-        feature (Anderson & Lebiere's spreading-activation equation). Strengths
-        from all shared features are summed, so nodes sharing more - or
-        rarer/more distinctive - features end up more strongly connected.
-        Returns None if there is no shared feature or the summed strength
-        (plus noise) is non-positive, meaning no edge is created.
+        Each shared feature contributes S_ji = max_assoc_strength -
+        ln(fan(feature)), where fan is the number of nodes carrying it, so
+        nodes sharing more, or more distinctive, features are linked more
+        strongly. Returns None (no edge) if nothing is shared or the summed
+        strength plus noise is non-positive.
         """
         shared = features_a & features_b
         if not shared:
@@ -162,71 +139,41 @@ class Memory:
         ) + random.gauss(0, self.var)
         return strength if strength > 0 else None
 
-    def add_memories(self, n, a=1, trauma=False):
-        """Add n new memories to the graph as a single cohesive batch.
-
-        The batch automatically forms its own group, exactly like the
-        num_groups groups created in __init__: every node in it shares
-        group_features features exclusive to this batch (drawn from the same
-        growing group-feature pool), plus its own random individual features
-        filling out features_per_node. Sharing those group features is what
-        makes intra-batch edges strong - edge weights (both within the batch
-        and to existing nodes) are computed the same way as in __init__, via
-        the ACT-R fan-effect formula in ``_edge_weight``.
-
-        Parameters
-        ----------
-        n : int
-            Number of new memory nodes to add.
-        a : float
-            Initial activation payload for every new node. Defaults to 1.
-        trauma : float or False
-            When not False, the first node in the new batch is designated as a
-            trauma memory.  The value is used as that node's reward (e.g.
-            pass ``trauma=-10`` for a strongly aversive memory).  The node is
-            added to the ``self.trauma[0]`` set so that ``spreading_activation``
-            automatically applies the existing boost (``self.trauma[1]``) to it
-            alongside all previously registered trauma nodes.
-        """
-        existing_indices = list(self.graph.node_indices())
-
-        # All nodes receive the standard activation payload.
-        new_indices = list(self.graph.add_nodes_from([[a]] * n))
+    def add_memories(self, n, trauma=None):
+        """Add n new memories as one new group (a new general event): they
+        share group_features features exclusive to the group plus random
+        individual features, and are linked to each other and to existing
+        memories by the same fan-effect rule. trauma: if given, the first new
+        memory is a trauma memory with this reward (e.g. -50)."""
+        existing = set(self.graph.node_indices())
+        new_indices = list(self.graph.add_nodes_from([[1]] * n))
 
         group_feats = self._new_group_features()
         gid = self.n_groups
         self.n_groups += 1
         individual_count = max(self.features_per_node - len(group_feats), 0)
         for idx in new_indices:
-            feats = group_feats | set(
-                random.sample(range(self.n_features), individual_count)
-            )
+            feats = group_feats | set(random.sample(range(self.n_features), individual_count))
             self._set_features(idx, feats)
-            self.node_level[idx] = "event"
             self.node_group[idx] = gid
-
-        batch = list(new_indices)
         if group_feats:
             self.groups[gid] = {"features": set(group_feats), "members": list(new_indices)}
 
-        # Intra-batch edges.
+        # Edges within the new group.
         intra_edges = []
-        for i in range(len(batch)):
-            for j in range(i + 1, len(batch)):
-                w = self._edge_weight(self.node_features[batch[i]],
-                                       self.node_features[batch[j]])
+        for i in range(n):
+            for j in range(i + 1, n):
+                a, b = new_indices[i], new_indices[j]
+                w = self._edge_weight(self.node_features[a], self.node_features[b])
                 if w is not None:
-                    intra_edges.append((batch[i], batch[j], w))
+                    intra_edges.append((a, b, w))
         self.graph.add_edges_from(intra_edges)
 
-        # Cross edges between new batch and existing nodes. Only nodes sharing
-        # a feature can be linked (_edge_weight returns None, without drawing
-        # noise, otherwise), so candidates come from the feature -> nodes
-        # index, in ascending order - same edges and random draws as looping
-        # over every existing node, without the O(N) scan per new node.
-        existing = set(existing_indices)
+        # Edges to existing memories. Only memories sharing a feature can be
+        # linked, so candidates come from the feature -> nodes index, in
+        # ascending order.
         cross_edges = []
-        for ni in batch:
+        for ni in new_indices:
             candidates = set()
             for f in self.node_features[ni]:
                 candidates.update(self.feature_nodes[f])
@@ -236,150 +183,16 @@ class Memory:
                     cross_edges.append((ni, ei, w))
         self.graph.add_edges_from(cross_edges)
 
-        # Update rewards: all new memories get a reward of 1 by default.
         self.rewards.update({idx: 1 for idx in new_indices})
-
-        # If a trauma memory was requested, override the first node's reward
-        # and add it to the trauma node set.
-        if trauma is not False:
-            trauma_node_idx = new_indices[0]
-            self.rewards[trauma_node_idx] = trauma
-            self.trauma[0].add(trauma_node_idx)
-
-    def visualize(self, title="Memory Network", ax=None, min_strength=0.0):
-        """Visualize the current graph using a force-directed (spring) layout.
-
-        Parameters
-        ----------
-        min_strength : float
-            Nodes whose sum_t (sum of trace ** -0.5 over all traces) falls
-            below this threshold are hidden. Higher values show only the
-            most recently / frequently recalled memories. Defaults to 0
-            (show all nodes).
-
-        Visual encodings
-        ----------------
-        Node size   : sum_t = sum(trace ** -0.5) — larger when recalled more
-                      recently or frequently, matching the activation formula.
-        Node colour : steel blue for normal nodes, crimson for the trauma node.
-        Node border : thick black ring marks the currently active state.
-        Edge width  : proportional to edge weight — stronger connections are thicker.
-        Edge alpha  : also proportional to weight, so weak cross-edges recede visually.
-        """
-        import matplotlib.pyplot as plt
-        from matplotlib.lines import Line2D
-
-        graph = self.graph
-        all_nodes = graph.node_indices()
-        if not all_nodes:
-            return
-
-        # --- compute sum_t per node and apply strength filter ------------------
-        def sum_t(n):
-            traces = graph[n]
-            if not traces:
-                return 0.0
-            return sum(trace ** -0.5 for trace in traces)
-
-        nodes = [n for n in all_nodes if sum_t(n) >= min_strength]
-        if not nodes:
-            return
-
-        # --- layout (on the full graph so positions are stable) ----------------
-        pos = rx.graph_spring_layout(
-            graph,
-            weight_fn=lambda w: float(w),
-            num_iter=200,
-            seed=42,
-        )  # {node_idx: (x, y)}
-
-        # --- derived per-node quantities ---------------------------------------
-        trauma_nodes = self.trauma[0]
-        trauma_present = any(n in pos and n in nodes for n in trauma_nodes)
-
-        node_xy    = np.array([pos[n] for n in nodes])
-        node_sizes = np.array([max(sum_t(n), 1e-9) * 120 for n in nodes])
-        node_colors = ["crimson" if n in trauma_nodes else "steelblue" for n in nodes]
-
-        # --- derived per-edge quantities (only edges between visible nodes) ----
-        visible = set(nodes)
-        edge_list = [(u, v, w) for u, v, w in graph.weighted_edge_list()
-                     if u in visible and v in visible]
-        if edge_list:
-            weights = np.array([float(w) for _, _, w in edge_list])
-            w_max = weights.max() if weights.max() > 0 else 1.0
-            edge_widths = 0.5 + 3.5 * (weights / w_max)
-            edge_alphas = 0.15 + 0.75 * (weights / w_max)
-        else:
-            edge_widths = edge_alphas = []
-
-        # --- draw --------------------------------------------------------------
-        own_fig = ax is None
-        if own_fig:
-            fig, ax = plt.subplots(figsize=(8, 6))
-
-        ax.set_aspect("equal")
-        ax.axis("off")
-        ax.set_title(title, fontsize=13, fontweight="bold", pad=12)
-
-        # Edges
-        for (u, v, _), lw, alpha in zip(edge_list, edge_widths, edge_alphas):
-            x0, y0 = pos[u]
-            x1, y1 = pos[v]
-            ax.plot([x0, x1], [y0, y1],
-                    color="steelblue", linewidth=lw, alpha=alpha, zorder=1)
-
-        # Nodes
-        ax.scatter(
-            node_xy[:, 0], node_xy[:, 1],
-            s=node_sizes,
-            c=node_colors,
-            edgecolors="black",
-            linewidths=[3.0 if n == self.state else 0.8 for n in nodes],
-            zorder=3,
-        )
-
-        # --- legend ------------------------------------------------------------
-        legend_elements = [
-            Line2D([0], [0], marker="o", color="w", markerfacecolor="steelblue",
-                   markersize=9, markeredgecolor="black", label="memory"),
-            Line2D([0], [0], marker="o", color="w", markerfacecolor="steelblue",
-                   markersize=12, markeredgecolor="black", linewidth=2.5,
-                   label="current state"),
-            Line2D([0], [0], marker="o", color="w", markerfacecolor="white",
-                   markersize=6, markeredgecolor="black",
-                   label="size ∝ memory strength"),
-        ]
-        if trauma_present:
-            legend_elements.insert(1,
-                Line2D([0], [0], marker="o", color="w", markerfacecolor="crimson",
-                       markersize=9, markeredgecolor="black", label="trauma node")
-            )
-        ax.legend(handles=legend_elements, loc="upper left",
-                  fontsize=8, framealpha=0.85)
-
-        if own_fig:
-            plt.tight_layout()
-            plt.show()
+        if trauma is not None:
+            self.rewards[new_indices[0]] = trauma
+            self.trauma_nodes.add(new_indices[0])
 
     def initialize_state(self, cue=None):
-        """Start a retrieval from a cue, as in the Autobiographical Memory Test.
-
-        The cue is a group's defining features, and it is also the general
-        level: retrieval starts there (state = None), at the general event the
-        cue names, and stopping there is a general answer. The first
-        spreading_activation step descends from the cue to one of the cued
-        group's specific events (generative retrieval: general level first).
-
-        cue : None picks a random existing group; an int cues that group id.
-
-        Networks without groups (or with group_features=0) fall back to the old behaviour: start at a uniformly random node.
-        """
-        if not self.groups:
-            self.cue = None
-            self.cue_group = None
-            self.state = random.choice(list(self.graph.node_indices()))
-            return
+        """Start a retrieval at a cue, as in the Autobiographical Memory Test:
+        the cue is a group's defining features and also the general level
+        (state = None), so stopping there is a general answer. cue: a group
+        id, or None for a random group."""
         if cue is None:
             cue = random.choice(list(self.groups))
         self.cue_group = cue
@@ -387,13 +200,13 @@ class Memory:
         self.state = None
 
     def current_features(self):
-        """Features of what is currently in mind: the cue before any memory
-        has been reached, otherwise the current node's features."""
+        """Features of what is in mind: the cue before any memory has been
+        reached, otherwise the current memory's features."""
         return self.cue if self.state is None else self.node_features[self.state]
 
     def _cue_strength(self, features):
-        """Fan-effect strength from the cue to a node (same S_ji formula as
-        _edge_weight, without the structural edge noise)."""
+        """Fan-effect strength from the cue to a memory (as _edge_weight,
+        without the structural noise)."""
         shared = self.cue & features
         if not shared:
             return None
@@ -401,11 +214,15 @@ class Memory:
         return strength if strength > 0 else None
 
     def spreading_activation(self):
+        """One step of the search: pick the next memory among the neighbours
+        of what is in mind, by softmax over activation (link strength +
+        memory strength + noise; neighbours at or below thres are out). From
+        the cue, the neighbours are the cued group's memories. The memory
+        reached gets a new trace; the one left is removed from this
+        retrieval's working copy of the network, so a search cannot go back.
+        Returns the next memory, or False at a dead end."""
         graph = self.current_graph
         if self.state is None:
-            # From the cue (the general level), activation reaches the cued
-            # group's events - the only memories carrying its features.
-            # Nothing has been removed from current_graph yet.
             adj = {}
             for n in self.groups[self.cue_group]["members"]:
                 s = self._cue_strength(self.node_features[n])
@@ -417,140 +234,92 @@ class Memory:
         activations = []
         for j in neighbors:
             sum_t = sum(trace ** -0.5 for trace in graph[j])
-
             activation = adj[j] + math.log(sum_t) + random.gauss(0, self.sigma)
-            if j in self.trauma[0]:
-                activation += self.trauma[1]
-            if activation > self.thres:
-                activations.append(activation)
-            else:
-                activations.append(0)
+            activations.append(activation if activation > self.thres else 0)
         if sum(activations) == 0:
             return False
-        if self.choice == "softmax":
-            top = max(a for a in activations if a > 0)
-            activations = [math.exp((a - top) / self.choice_temp) if a > 0 else 0 for a in activations]
-        next_state = random.choices(neighbors, weights=activations, k=1)[0]
+        top = max(a for a in activations if a > 0)
+        weights = [math.exp((a - top) / self.choice_temp) if a > 0 else 0 for a in activations]
+        next_state = random.choices(neighbors, weights=weights, k=1)[0]
         self.graph[next_state] = self.graph[next_state] + [1]
         if self.state is not None:
             graph.remove_node(self.state)
         return next_state
 
     def decay(self, time):
+        """Age every trace by time, so memory strength fades."""
         for node in self.graph.node_indices():
             self.graph[node] = [trace + time for trace in self.graph[node]]
 
 
 class FeatureAgent:
-    """Successor-feature agent over the network's per-node feature sets.
+    """Successor-feature agent over the network's per-memory feature sets.
 
-    Generalises the group-based SR agent to overlapping features: a node's
-    active features are its multi-hot state representation phi(s) (1 for
-    each feature it carries, 0 otherwise), psi is learned per feature via
-    linear TD(0), and a node's psi(s)/value are the sum over its active
-    features' rows/weights - this collapses to the original one-hot,
-    per-group formulas exactly when every node carries a single feature.
-
-    Agent-only features (indices 0..N_AGENT-1; network feature k is index
-    k + N_AGENT) - they live only in the agent's representation, never in
-    Memory.node_features, so they don't touch fan or edge weights:
-
-    * BIAS is on in every memory state (and the cue), like a regression
-      intercept: its weight learns the reward common to all memories, so
-      never-seen groups inherit a baseline value instead of 0. With *only*
-      the bias, every state looks the same and this is a single-value agent;
-      the real features add content-specific adjustments on top. Trauma
-      blame is split between the bias (generalised) and the trauma group's
-      features (specific). bias=False drops it; content=False drops the
-      memory-content features instead, leaving the bias alone - see
-      SingleValueAgent.
+    A memory's state representation phi(s) is multi-hot over its features
+    (and the cue's over the cue's features), plus a bias feature (BIAS, index
+    0) that is on in every state, like a regression intercept: its weight
+    learns the reward common to all memories, so never-searched groups
+    inherit a baseline value. Network feature k is agent index k + 1.
 
     Two successor matrices: psi is the on-policy SR (target
     phi(s) + gamma * psi(s'), or phi(s) when retrieval ends at s); psi_c is
-    the successor representation *given the agent continues* (target
-    gamma * psi(s'), learned only on transitions where it continued), so
-    w @ psi_c(s) is the value of continuing: the memory rewards the agent
-    expects to collect if it searches on from s.
+    the SR *given the agent continues* (target gamma * psi(s'), learned only
+    on transitions where it continued), so w @ psi_c(s) is the value of
+    continuing: the memory rewards the agent expects to collect if it
+    searches on from s.
 
-    Stop rule: the agent searches on while that value is positive (policy).
-    Stopping pays nothing, wherever the agent stands - at the cue (a general
-    answer) or on a memory (a specific one) - so neither kind of answer is
-    preferred for itself.
+    Stop rule: continue with probability sigmoid(value of continuing / temp).
+    Stopping pays nothing, at the cue (a general answer) or on a memory (a
+    specific one), so neither kind of answer is preferred for itself.
+
+    content_share splits the reward-learning rate alpha_w: the bias learns at
+    alpha_bias = (1 - content_share) * alpha_w, content features at
+    alpha_content = content_share * alpha_w. decay_rate shrinks every reward
+    weight by that fraction per retrieval; psi does not decay.
     """
 
     BIAS = 0
     N_AGENT = 1
+    GROW_CHUNK = 256
 
-    def __init__(self, network, alpha_psi=0.1, alpha_w=0.1, gamma=0.9, temp=0.1, decay_rate=0.0,
-                 bias=True, content=True, alpha_bias=None, alpha_content=None,
-                 content_share=None):
-        if not (bias or content):
-            raise ValueError("FeatureAgent needs bias and/or content features")
+    def __init__(self, network, content_share=1.0, alpha_psi=0.1, alpha_w=0.1, gamma=0.9,
+                 temp=0.1, decay_rate=0.0):
+        if not 0 <= content_share <= 1:
+            raise ValueError("content_share must be in [0, 1]")
         self.network = network
-        self.content = content
-        # The spectrum parameter: split one total reward-learning rate
-        # (alpha_w) between content features (content_share) and the bias
-        # (1 - content_share). It sets alpha_bias / alpha_content, which can
-        # also be given directly instead.
-        if content_share is not None:
-            if alpha_bias is not None or alpha_content is not None:
-                raise ValueError("give content_share or alpha_bias/alpha_content, not both")
-            if not 0 <= content_share <= 1:
-                raise ValueError("content_share must be in [0, 1]")
-            alpha_bias = (1 - content_share) * alpha_w
-            alpha_content = content_share * alpha_w
         self.content_share = content_share
-        # Reward-learning rate of the bias weight: how fast blame (or credit)
-        # spreads to "retrieval in general" rather than staying with the
-        # content features. None -> alpha_w (bias learns like any feature);
-        # 0 -> the bias only helps predict what follows (psi), never carries
-        # value itself.
-        self.alpha_bias = alpha_w if alpha_bias is None else alpha_bias
-        # Reward-learning rate of the memory-content features: how much
-        # value (and trauma blame) can attach to *what* a memory is about.
-        # None -> alpha_w. With alpha_bias = alpha_w, lowering it walks the
-        # agent toward global credit; at 0 only the bias carries value, as in
-        # SingleValueAgent, though psi still learns from content (so search
-        # length and stop odds can still differ between groups).
-        self.alpha_content = alpha_w if alpha_content is None else alpha_content
-        self.gamma = gamma
-        self.temp = temp
+        # Rounded so float noise doesn't make two equal shares differ.
+        self.alpha_bias = round((1 - content_share) * alpha_w, 12)
+        self.alpha_content = round(content_share * alpha_w, 12)
         self.alpha_psi = alpha_psi
         self.alpha_w = alpha_w
+        self.gamma = gamma
+        self.temp = temp
         self.decay_rate = decay_rate
-        self.bias = bias
-        # total_features (not n_features) since group_features, if used,
-        # live in their own index range beyond the general n_features pool.
         n = self._n_needed()
-        self.psi = np.zeros((n, n))    # psi_k: expected discounted future feature occupancy attributable to feature k
-        self.psi_c = np.zeros((n, n))  # same, conditional on continuing the search
+        self.psi = np.zeros((n, n))    # expected discounted future feature occupancy, per feature
+        self.psi_c = np.zeros((n, n))  # same, given the search continues
         self.w = np.zeros(n)           # reward weight per feature
         self._prev = None     # (indices, reward) of a state the agent continued from, awaiting its successor
         self._current = None  # (indices, reward) of the state the agent is in
 
     def _n_needed(self):
-        # Without content features only the agent-only indices are ever used.
-        if not self.content:
-            return self.N_AGENT
         return self.network.total_features + self.N_AGENT
 
     def _idx(self, features):
-        idx = [f + self.N_AGENT for f in features] if self.content else []
-        if self.bias:
-            idx.append(self.BIAS)
-        return idx
+        return [f + self.N_AGENT for f in features] + [self.BIAS]
 
     def _learn_w(self, idx, target):
-        """Delta-rule update of the reward weights of the active features idx
-        toward target: each gets the same prediction error, scaled by its own
-        learning rate (alpha_bias for the bias, alpha_content for
-        memory-content features)."""
+        """Delta rule for the reward weights of the active features idx: each
+        gets the same prediction error, scaled by its own learning rate."""
         err = target - self.w[idx].sum()
         for i in idx:
             self.w[i] += (self.alpha_bias if i == self.BIAS else self.alpha_content) * err
 
     def _phi(self, idx):
-        v = np.zeros(len(self.w)); v[idx] = 1.0; return v
+        v = np.zeros(len(self.w))
+        v[idx] = 1.0
+        return v
 
     def _psi_of(self, idx):
         return self.psi[idx].sum(axis=0)
@@ -558,31 +327,23 @@ class FeatureAgent:
     def _psi_c_of(self, idx):
         return self.psi_c[idx].sum(axis=0)
 
-    GROW_CHUNK = 256
-
     def _grow_to(self, n):
-        """Pad psi/psi_c/w with zeros if the network has allocated new
-        features (e.g. add_memories creating another group) since __init__.
-        Grows in chunks so the matrices aren't copied on every retrieval; the
-        extra rows/columns stay zero and never affect a value."""
+        """Pad psi/psi_c/w with zeros when the network has allocated new
+        features (a new group) - in chunks, so the matrices aren't copied on
+        every retrieval. The extra rows and columns stay zero."""
         if n <= len(self.w):
             return
-        pad = max(n - len(self.w), self.GROW_CHUNK) if self.content else n - len(self.w)
-        if pad > 0:
-            self.psi = np.pad(self.psi, ((0, pad), (0, pad)))
-            self.psi_c = np.pad(self.psi_c, ((0, pad), (0, pad)))
-            self.w = np.pad(self.w, (0, pad))
+        pad = max(n - len(self.w), self.GROW_CHUNK)
+        self.psi = np.pad(self.psi, ((0, pad), (0, pad)))
+        self.psi_c = np.pad(self.psi_c, ((0, pad), (0, pad)))
+        self.w = np.pad(self.w, (0, pad))
 
     def policy(self, r):
-        """Decide whether to keep searching (True) or stop here (False).
-
-        Continue with probability sigmoid(value of continuing / temp): the
-        agent searches on while it expects the memories ahead to pay, and
-        stopping pays nothing. r is the reward of the memory
+        """Learn from the step just taken and decide whether to keep
+        searching (True) or stop here (False). r is the reward of the memory
         in mind, or None at the cue: no memory is experienced there, so no
-        reward is learned for it (the bias stays the reward common to
-        *memories*). The move from the cue to the first event is still
-        learned in psi."""
+        reward is learned for it (the move from the cue to the first memory
+        is still learned in psi)."""
         self._grow_to(self._n_needed())
         i1 = self._idx(self.network.current_features())
         if self._prev is not None:
@@ -593,7 +354,6 @@ class FeatureAgent:
             if r_prev is not None:
                 self._learn_w(ip, r_prev)
 
-        # Value of continuing: the continue-conditional SR.
         q = self.w @ self._psi_c_of(i1)
         x = q / self.temp
         # For very negative x, e ** (-x) overflows; the sigmoid is ~0 there.
@@ -604,21 +364,17 @@ class FeatureAgent:
 
     def p_continue(self, features):
         """(value of continuing, probability policy() would continue) from a
-        state with these features - the same formula as policy(), but with
-        no learning, no randomness and no change to the agent, so it can be
-        used to inspect a run without altering it. Features the agent has
-        not allocated yet count as zero, as they would in policy()."""
+        state with these features, without learning or randomness, so a run
+        can be inspected without being changed."""
         idx = [i for i in self._idx(features) if i < len(self.w)]
         q = float(self.w @ self._psi_c_of(idx))
         x = q / self.temp
         return q, (0.0 if x < -50 else float(1 / (1 + np.exp(-x))))
 
     def end_retrieval(self):
-        """Learn from how the retrieval ended: the state it ended on is
-        terminal - psi learns that nothing follows it, and its own reward is
-        learned unless it is the cue (reward None; see policy). Stopping pays
-        nothing. Also clears pending state so no transition is learned across
-        retrievals."""
+        """The state the retrieval ended on is terminal: psi learns that
+        nothing follows it, and its reward is learned unless it is the cue.
+        Clears pending state so nothing is learned across retrievals."""
         cur = self._current
         self._prev = None
         self._current = None
@@ -630,199 +386,81 @@ class FeatureAgent:
             self._learn_w(i1, r)
 
     def decay(self):
-        """Relax the learned reward weights back toward zero (value decay),
-        analogous to Memory.decay's aging of activation traces. Only w (the
-        reward weight per feature, including the bias) decays - psi (the learned
-        successor-feature dynamics) is left untouched, playing the same role
-        the graph's edge structure plays for Memory.decay: structural
-        knowledge that doesn't fade just because reward associations do."""
+        """Value decay: shrink every reward weight toward 0."""
         self.w *= (1 - self.decay_rate)
 
 
-class SingleValueAgent(FeatureAgent):
-    """Single-value (SV) agent, nested inside FeatureAgent.
-
-    A FeatureAgent whose state representation is the bias feature alone, so
-    every memory (and the cue) looks the same and the agent holds one value
-    of searching. It shares everything else with the successor-feature agent
-    - TD rule, gamma, learning rates, decay - so the
-    SV vs SF comparison differs only in whether value can attach to memory
-    content. Like global credit (content_share = 0), content
-    carries no value, only "retrieval in general" does. (The v1 Agent, with
-    its different update rule, lives in model_v1/model.py.)
-    """
-
-    def __init__(self, network, **kwargs):
-        kwargs.pop("content", None)
-        kwargs.pop("bias", None)
-        # Its single feature carries all learning, at the same rate as the
-        # SF agent's content features (alpha_w) - alpha_bias doesn't apply.
-        kwargs.pop("alpha_bias", None)
-        kwargs.pop("alpha_content", None)
-        kwargs.pop("content_share", None)
-        super().__init__(network, bias=True, content=False, **kwargs)
-        self.alpha_bias = self.alpha_w
-
-
 class Simulator:
+    """Runs retrievals and logs one entry per retrieval in each of LOGS:
+    record (memories visited), reward_totals, trauma_encounters, cue_groups,
+    outcomes ("specific" or "general") and stop_causes ("agent_stop": the
+    agent chose to stop; "dead_end": no neighbour cleared the activation
+    threshold; "max_steps": the step cap)."""
+
+    LOGS = ("record", "reward_totals", "trauma_encounters", "cue_groups", "outcomes", "stop_causes")
+
     def __init__(self, agent, network):
         self.agent = agent
         self.network = network
-        self.states_visited = []
-        self.warmup = None  # warm_up() moves its trials' logs here
+        self.warmup = None  # warm_up() moves its retrievals' logs here
         self._reset_logs()
 
-    # Per-retrieval logs, all parallel to each other (one entry per retrieval).
-    LOGS = ("record", "reward_totals", "trauma_encounters",
-            "cue_groups", "responses", "outcomes", "stop_causes")
-
     def _reset_logs(self):
-        self.record = []
-        self.reward_totals = []
-        self.trauma_encounters = []
-        # Per-retrieval AMT-style coding (parallel to record):
-        #   cue_groups - group id that cued the retrieval (None: random start)
-        #   responses  - node in mind when retrieval ended (None: the cue)
-        #   outcomes   - "specific" (stopped at an event) or "general"
-        #                (stopped at the cue, the general level)
-        #   stop_causes - "agent_stop" (the RL policy chose to stop: functional
-        #                avoidance), "dead_end" (no neighbour cleared the
-        #                activation threshold), or "max_steps" (step cap)
-        self.cue_groups = []
-        self.responses = []
-        self.outcomes = []
-        self.stop_causes = []
+        for name in self.LOGS:
+            setattr(self, name, [])
 
     def warm_up(self, n, max_steps, **run_kwargs):
-        """Healthy retrieval history before trauma onset.
-
-        Runs n retrievals with no trauma in the network, under the same stop
-        rule as afterwards. A fresh agent, whose value starts at 0, searches
-        past the general level about half the time at first and learns what
-        specific memories are worth.
-
-        Build the network *without* a trauma memory, call this, then add the
-        trauma (e.g. ``network.add_memories(20, trauma=-50)``) before the
-        measured ``run``. run_kwargs go to ``run`` (time, delta, cue, ...).
-        Warm-up trials are moved to ``self.warmup`` (a dict keyed by the LOGS
-        names) so record / outcomes / etc. hold only post-onset retrievals.
-        """
+        """Healthy retrieval history before trauma onset: n retrievals on a
+        network without a trauma memory. A fresh agent, whose values start at
+        0, searches about half the time at first and learns what memories are
+        worth. Its logs are moved to self.warmup, so the logs hold only
+        post-onset retrievals. Add the trauma (network.add_memories(20,
+        trauma=-50)) after this and before the measured run."""
         self.run(n, max_steps, **run_kwargs)
         self.warmup = {name: getattr(self, name) for name in self.LOGS}
         self._reset_logs()
 
-    def retrieve(self, max_steps, frame_index=0, output_dir=None, cue=None):
-        """One cued retrieval. The response is whatever node is in mind when
-        the search ends, scored by its level in the hierarchy; see __init__
-        for the outcome and stop-cause codes."""
-        import os
-        import matplotlib.pyplot as plt
-
-        trauma_encountered = False
-        total_reward = 0
-        self.network.initialize_state(cue)
-        self.network.current_graph = self.network.graph.copy()
-
-        # Identify trauma nodes using the same criterion as Memory.__init__
-        trauma_nodes = {node for node in self.network.rewards if self.network.rewards[node] < -1}
-
+    def retrieve(self, max_steps, cue=None):
+        """One cued retrieval; returns its log entries."""
+        net = self.network
+        net.initialize_state(cue)
+        net.current_graph = net.graph.copy()
+        visited, total_reward, encountered = [], 0, False
         while True:
-            state = self.network.state
+            state = net.state
             if state is None:
-                r = None  # at the cue (the general level): no memory, no reward to learn
+                r = None  # at the cue: no memory, no reward to learn
             else:
-                self.states_visited.append(state)
-                if state in trauma_nodes:
-                    trauma_encountered = True
-                r = self.network.rewards[state]
+                visited.append(state)
+                encountered = encountered or state in net.trauma_nodes
+                r = net.rewards[state]
                 total_reward += r
-            # Stopping ends the search on the current node - no further hop
-            # (and so no trace strengthening of a node that was never visited).
             if not self.agent.policy(r):
                 cause = "agent_stop"
                 break
-            if len(self.states_visited) >= max_steps:
+            if len(visited) >= max_steps:
                 cause = "max_steps"
                 break
-            s = self.network.spreading_activation()
+            s = net.spreading_activation()
             if s is False:
                 cause = "dead_end"
                 break
-            self.network.state = s
+            net.state = s
+        self.agent.end_retrieval()
+        return {"record": visited, "reward_totals": total_reward, "trauma_encounters": encountered,
+                "cue_groups": net.cue_group, "outcomes": "general" if net.state is None else "specific",
+                "stop_causes": cause}
 
-        response = self.network.state
-        outcome = "general" if response is None else "specific"
-        trial = {"cue_group": self.network.cue_group, "response": response,
-                 "outcome": outcome, "stop_cause": cause}
-
-        if hasattr(self.agent, "end_retrieval"):
-            self.agent.end_retrieval()
-
-        if output_dir is not None:
-            fig, ax = plt.subplots(figsize=(8, 6))
-            self.network.visualize(
-                title=f"Retrieval {len(self.record) + 1}",
-                ax=ax,
-                min_strength=1
-            )
-            fig.tight_layout()
-            fig.savefig(os.path.join(output_dir, f"frame_{frame_index:04d}.png"),
-                        dpi=100, bbox_inches="tight")
-            plt.close(fig)
-            frame_index += 1
-
-        return trauma_encountered, frame_index, total_reward, trial
-
-    def run(self, n, max_steps, decay=True, time=10, print_message=False,
-            delta=None, add_freq=1, a=1, trauma=False, trauma_freq=1, visualize=False,
-            output_dir="retrieval_frames", cue=None):
-        """cue: None draws a random group as the cue on every retrieval; an
-        int cues that group id every time (e.g. 0 for the trauma group).
-        """
-        import os
-
-        if visualize:
-            os.makedirs(output_dir, exist_ok=True)
-
-        trauma_count = 0
-        frame_index = 0
-
-        for retrieval_num in range(n):
-            encountered, frame_index, total_reward, trial = self.retrieve(
-                max_steps,
-                frame_index=frame_index,
-                output_dir=output_dir if visualize else None,
-                cue=cue,
-            )
-            self.cue_groups.append(trial["cue_group"])
-            self.responses.append(trial["response"])
-            self.outcomes.append(trial["outcome"])
-            self.stop_causes.append(trial["stop_cause"])
-
-            if decay:
-                self.network.decay(time)
-                if hasattr(self.agent, "decay"):
-                    self.agent.decay()
+    def run(self, n, max_steps, time=10, delta=None, cue=None):
+        """n retrievals. After each, traces age by time, the agent's values
+        decay, and (if delta) a new group of delta memories is added. cue:
+        None draws a random group for every retrieval; an int cues that
+        group every time."""
+        for _ in range(n):
+            trial = self.retrieve(max_steps, cue=cue)
+            for name in self.LOGS:
+                getattr(self, name).append(trial[name])
+            self.network.decay(time)
+            self.agent.decay()
             if delta is not None:
-                for _ in range(add_freq):
-                    self.network.add_memories(delta, a=a)
-                # In addition to the regular delta batch, periodically add a single
-                # new trauma memory (reward=`trauma`) so the network keeps accruing
-                # aversive content over time rather than having just the one fixed
-                # trauma node from __init__.
-                if trauma is not False and (retrieval_num + 1) % trauma_freq == 0:
-                    self.network.add_memories(1, a=a, trauma=trauma)
-
-            if encountered:
-                trauma_count += 1
-            self.record.append(self.states_visited)
-            self.reward_totals.append(total_reward)
-            self.trauma_encounters.append(encountered)
-            self.states_visited = []
-
-        trauma_rate = trauma_count / n
-        if visualize:
-            print(f"Saved {frame_index} frame(s) to '{output_dir}/'")
-        if print_message:
-            print(f"Trauma encountered in {trauma_count}/{n} retrievals ({trauma_rate:.1%})")
-            return trauma_rate
+                self.network.add_memories(delta)

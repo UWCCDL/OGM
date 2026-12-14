@@ -1,17 +1,13 @@
 {
+  "model_version": "v2",
   "n_memories": 100,
   "num_groups": 5,
   "group_features": 3,
   "max_assoc_strength": 5.0,
-  "trauma_boost": 0,
-  "choice": "softmax",
   "choice_temp": 1.0,
   "trace_time": 0.1,
   "delta": 20,
   "max_steps": 50,
-  "levels": 2,
-  "stop_rule": "value_positive",
-  "cue_reward": "none",
   "alpha_psi": 0.1,
   "alpha_w": 0.1,
   "gamma": 0.99,
@@ -73,12 +69,6 @@
     300,
     550
   ],
-  "snapshot_walks": 5,
-  "snapshot_old_groups": [
-    0,
-    75,
-    150
-  ],
   "snapshot_group_links": 4,
-  "config_hash": "7d2b2833eb"
+  "config_hash": "203a15f24c"
 }
