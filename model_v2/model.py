@@ -9,11 +9,11 @@ keeps going while it expects the memories ahead to pay, and stops otherwise.
 A retrieval ends as a specific answer (stopped on a memory) or a general one
 (stopped at the cue); omissions count as general.
 
-The agent's content_share sets where the blame for an aversive memory lands:
+The agent's credit specificity (kappa) sets where the blame for an aversive memory lands:
 how its reward learning (total rate alpha_w) is split between memory content
 and "retrieval in general" (a bias feature active everywhere).
-content_share = 1 (local credit) keeps value attached to content;
-content_share = 0 (global credit) lets only retrieval in general carry value.
+kappa = 1 (local credit) keeps value attached to content;
+kappa = 0 (global credit) lets only retrieval in general carry value.
 Value decay (decay_rate) lets learned values fade.
 
 Simulator runs retrievals, including a healthy warm_up before trauma onset.
@@ -272,9 +272,9 @@ class FeatureAgent:
     Stopping pays nothing, at the cue (a general answer) or on a memory (a
     specific one), so neither kind of answer is preferred for itself.
 
-    content_share splits the reward-learning rate alpha_w: the bias learns at
-    alpha_bias = (1 - content_share) * alpha_w, content features at
-    alpha_content = content_share * alpha_w. decay_rate shrinks every reward
+    credit_specificity (kappa) splits the reward-learning rate alpha_w: the bias
+    learns at alpha_bias = (1 - kappa) * alpha_w, content features at
+    alpha_content = kappa * alpha_w. decay_rate shrinks every reward
     weight by that fraction per retrieval; psi does not decay.
     """
 
@@ -282,15 +282,15 @@ class FeatureAgent:
     N_AGENT = 1
     GROW_CHUNK = 256
 
-    def __init__(self, network, content_share=1.0, alpha_psi=0.1, alpha_w=0.1, gamma=0.9,
+    def __init__(self, network, credit_specificity=1.0, alpha_psi=0.1, alpha_w=0.1, gamma=0.9,
                  temp=0.1, decay_rate=0.0):
-        if not 0 <= content_share <= 1:
-            raise ValueError("content_share must be in [0, 1]")
+        if not 0 <= credit_specificity <= 1:
+            raise ValueError("credit_specificity must be in [0, 1]")
         self.network = network
-        self.content_share = content_share
-        # Rounded so float noise doesn't make two equal shares differ.
-        self.alpha_bias = round((1 - content_share) * alpha_w, 12)
-        self.alpha_content = round(content_share * alpha_w, 12)
+        self.credit_specificity = credit_specificity
+        # Rounded so float noise doesn't make two equal values differ.
+        self.alpha_bias = round((1 - credit_specificity) * alpha_w, 12)
+        self.alpha_content = round(credit_specificity * alpha_w, 12)
         self.alpha_psi = alpha_psi
         self.alpha_w = alpha_w
         self.gamma = gamma
@@ -338,12 +338,14 @@ class FeatureAgent:
         self.psi_c = np.pad(self.psi_c, ((0, pad), (0, pad)))
         self.w = np.pad(self.w, (0, pad))
 
-    def policy(self, r):
+    def policy(self, r, force=False):
         """Learn from the step just taken and decide whether to keep
         searching (True) or stop here (False). r is the reward of the memory
         in mind, or None at the cue: no memory is experienced there, so no
         reward is learned for it (the move from the cue to the first memory
-        is still learned in psi)."""
+        is still learned in psi). force: keep searching whatever the agent
+        would decide (the decision is still drawn, so the random stream is
+        the same)."""
         self._grow_to(self._n_needed())
         i1 = self._idx(self.network.current_features())
         if self._prev is not None:
@@ -358,6 +360,7 @@ class FeatureAgent:
         x = q / self.temp
         # For very negative x, e ** (-x) overflows; the sigmoid is ~0 there.
         recall = x >= -50 and 1 / (1 + np.e ** (-x)) > random.random()
+        recall = recall or force
         self._current = (i1, r)
         self._prev = (i1, r) if recall else None
         return recall
@@ -420,8 +423,11 @@ class Simulator:
         self.warmup = {name: getattr(self, name) for name in self.LOGS}
         self._reset_logs()
 
-    def retrieve(self, max_steps, cue=None):
-        """One cued retrieval; returns its log entries."""
+    def retrieve(self, max_steps, cue=None, start=None):
+        """One cued retrieval; returns its log entries. start: a memory of
+        the cued group that comes to mind whatever the agent would do - the
+        agent leaves the cue and lands on it, then learns and decides as
+        usual (used for the trauma's first recall)."""
         net = self.network
         net.initialize_state(cue)
         net.current_graph = net.graph.copy()
@@ -435,13 +441,18 @@ class Simulator:
                 encountered = encountered or state in net.trauma_nodes
                 r = net.rewards[state]
                 total_reward += r
-            if not self.agent.policy(r):
+            forced = state is None and start is not None
+            if not self.agent.policy(r, force=forced):
                 cause = "agent_stop"
                 break
             if len(visited) >= max_steps:
                 cause = "max_steps"
                 break
-            s = net.spreading_activation()
+            if forced:
+                s = start
+                net.graph[s] = net.graph[s] + [1]  # the memory reached gets a new trace
+            else:
+                s = net.spreading_activation()
             if s is False:
                 cause = "dead_end"
                 break
@@ -451,13 +462,13 @@ class Simulator:
                 "cue_groups": net.cue_group, "outcomes": "general" if net.state is None else "specific",
                 "stop_causes": cause}
 
-    def run(self, n, max_steps, time=10, delta=None, cue=None):
+    def run(self, n, max_steps, time=10, delta=None, cue=None, start=None):
         """n retrievals. After each, traces age by time, the agent's values
         decay, and (if delta) a new group of delta memories is added. cue:
         None draws a random group for every retrieval; an int cues that
-        group every time."""
+        group every time. start: as in retrieve."""
         for _ in range(n):
-            trial = self.retrieve(max_steps, cue=cue)
+            trial = self.retrieve(max_steps, cue=cue, start=start)
             for name in self.LOGS:
                 getattr(self, name).append(trial[name])
             self.network.decay(time)
