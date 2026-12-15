@@ -1,0 +1,246 @@
+\documentclass{llncs}
+\usepackage{graphicx} % Required for inserting images
+
+\title{Reinforcement Learning Model of Overgeneral Autobiographical Memory in a Simulated Memory Network}
+\author{John Yi, Andrea Stocco}
+\institute{University of Washington}
+
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+    Overgeneral Autobiographical Memory (OGM) affects ability to recall specific memories from one’s life, and is often associated with trauma in PTSD. One theory for why this occurs is due to functional avoidance, or prematurely terminating retrieval processes during autobiographical recall to avoid encountering distressing memories. Here we introduce a reinforcement learning model of memory retrieval that aims to capture this phenomenon. First a dynamic network of autobiographical memory nodes is introduced, which grow and decay as natural memories do. Then a series of simulations are run in which an agent navigates this memory network before and after the introduction of a trauma (high negative valence) memory is added. OGM-like behavior is predicted by the variance of a single parameter, $\kappa$, which determines how much of the reward learning is assigned to individual features of a memory versus memories as a whole. Through these results we hope to uncover possible mechanisms for how OGM can arise and why only some people develop it following trauma.
+    \keywords{autobiographical memory \and reinforcement learning \and memory retrieval \and trauma}
+\end{abstract}
+
+\section{Introduction}
+
+\subsection{Overgeneral Autobiographical Memory}
+
+Overgeneral autobiograhical memory (OGM) is a symptom commonly associated with post-traumatic stress disorder (PTSD) and depression characterized by an inability to recall specific memories from one’s life. For example, they may answer questions such as “What did you do last summer?” with “I was at my grandparent’s house” rather than going into details about a single event or day. This was first explored in suicidal patients when they were asked to recall a specific memory from a cue \cite{williams_autobiographical_1986}. These patients not only took longer to respond to the question, but their attempts at recall often resulted in vague, general memories instead.
+
+As mentioned in its name, OGM is specifically associated with deficits in autobiographical memory. This type of memory concerns information about one’s life—i.e. episodic memory that captures events and experiences and personally relevant semantic information that organizes those events. Conway and Pearce \cite{conway_construction_2000} characterizes a person’s autobiographical memory base into three layers of increasing specificity—lifetime periods, general events, and event-specific knowledge (ESK)—with a “self-memory system” that controls which information is accessed. In this framework, OGM would present itself as an inability to recall ESK’s, instead remaining at the higher levels.
+
+Williams et. al \cite{williams_autobiographical_2007} proposes a mechanism for OGM through what they call the CaR-FA-X model. This builds on the self-memory system by focusing on how the autobiographical memory base is searched to retrieve a memory, and why deficiencies in this search process may lead to OGM. Out of the three interrelated mechanisms which are discussed in that paper, the model presented here will mainly explore the functional avoidance component. Individuals learn to suppress retrieval of specific details in order to avoid bringing up unwanted negative memories, by prematurely terminating the retrieval process before all of the details can be uncovered. 
+
+Although initially adaptive as a coping mechanism following trauma in PTSD patients, this can lead to problems if this behavior generalizes to all cues. On one hand, having OGM is predictive of PTSD after trauma \cite{kleim_reduced_2008}. Meanwhile, therapies designed to specifically target memory specificity has been found to improve symptoms in those with PTSD \cite{callahan_role_2019}. Taken together, this suggests that OGM is inextricably tied to the development of PTSD.
+
+It is important to note that the mere presence of trauma does not mean that one will develop OGM \cite{moore_overgeneral_2007}. Additionally, despite its negative long-term outcomes OGM might reduce distress in the short term \cite{raes_reduced_2006} \cite{sumner_mechanisms_2012}. Thus a need arises in understanding exactly why someone develops OGM and who is predisposed to it. While other studies have looked at neurobiological underpinnings of OGM, this present study will look at OGM through the lens of a reinforcement learning model.
+
+\subsection{Computational Models of Memory}
+
+When focusing on the functional avoidance, OGM is more likely to be thought of as a deficit in memory retrieval rather than encoding. Raaijmakers and Shiffrin’s theory of Search of Associative Memory (SAM) explains how people retrieve items from a word list during free recall \cite{raaijmakers_search_1981}. In this theory, there is a long term memory store consisting of interconnected, unitized memory objects called “images”, which for example can be individual words and sentences as well as the details and context surrounding it. When information from this memory store is needed, probe cues are generated to search relevant information until a stopping rule is met, at which point retrieval is terminated and a response is given. Importantly, both sampling of associated memories and recovery of information during the search process are probabilistically determined by how strongly associated that memory is to the probe cues.
+
+While the original theory dealt with relatively simple tasks of word recall, the basic principles generalize well to retrieval of autobiographical memory. In the autobiographical memory test (AMT) developed by \cite{williams_autobiographical_1986}, subjects are presented with emotional cue words such as “happy”. According to SAM, this cue word leads the long term memory store to be sampled for an associated image, which in this example might be “birthday party”. “birthday party” then gets added to the list of probe cues along with “happy”, leading to the recovery of another image such as “my friend Sally”. This process loops over and over again until a minute timer is up, at which point the subject says a response based on the information retrieved.
+
+Similarly, Anderson’s ACT (later ACT-R) theory views memory as an interconnected network, calling the individual nodes “cognitive units” rather than images \cite{anderson_spreading_1983}. During encoding a “trace” is associated with the memory, which decreases in strength—or becomes less active—over time until another trace is added (such as when it is retrieved). Memories that have high activation are more likely to be retrieved, while memories with low activation can be considered “forgotten” until it is retrieved again. A spreading activation process can occur in which the activation of one memory leads to the activation of surrounding nodes, which are probabilistically sampled according to the strength of association between them. Thus, while SAM views memory retrieval as an iterative loop, ACT-R views it more as a subconscious, automatic process.
+Specifically, the probability of a memory being recalled is determined by the following equation.
+
+\begin{equation}
+    A_i=B_i+S_{ji}+\epsilon
+\end{equation}
+
+$A_i$ is the activation of a memory $i$, which is compared across memories for the agent to probabilistically sample. $S_{ji}$ is the spreading activation value from memory $j$ to $i$, whose calculation will be discussed later. $\epsilon$ is simply a gaussian noise parameter. This is a stripped-down version of the original ACT-R equation in which attentional weight is assumed to be constant and there is only one context.
+
+Meanwhile, $B_i$ is the base-level activation, which is determined by the following equation from ACT-R.
+
+\begin{equation}
+    B_=ln(\sum_{j=1}^nt_j^{-d})
+\end{equation}
+
+When a memory is first formed, a trace is added to that memory, while subsequent recalls add additional traces. These traces decay over time according to a parameter $d$, and when base-level activation is calculated all traces are summed. Thus, memories that are more recent and/or recalled more frequently are more likely to be activated.
+
+While more recent work has been done on the basis of memory retrieval and autobiographical memory, the above two theories serve as a solid foundation for the memory network that follows. As not all aspects of memory retrieval are relevant to the purposes of modeling OGM, only the most basic components are included in this model.
+
+\section{Methods}
+
+\subsection{Memory Network}
+
+In line with both SAM and ACT-R, a memory network consists of interconnected nodes in which the strength of association. To achieve this, the rustworkx library in python was used, which is analogous to the networkx library for graphs but optimized for better performance. Each node has two properties: a list of traces which indicate the base-level activation of the memory and a list of five features. Three of those features are shared within a “group”, while the other two are chosen randomly from fifty possible values. Thus, spreading activation is determined in part by how many features are shared, and nodes naturally cluster within a group.
+
+\begin{equation}
+    S_{ji}=\sum_{f\in i \cup j} S-ln(fan_f)
+\end{equation}
+
+Where $f \in i \cup j$ is the number of features shared between memory $i$ and $j$, $S$ is the max associative strength, and $fan_f$ is the number of nodes with feature $f$.
+
+With every retrieval cycle, both the current memories’ base-level activation are decayed and new memories are added one group at a time. In this way, both natural forgetting of older autobiographical memories and experiencing of new ones are meant to be represented. As with the rest of the paper, parameters such as number of nodes, number of groups, decay rate, etc. are chosen arbitrarily to have plausible values.
+
+\begin{figure}
+\includegraphics{plots_new/network_toy_network_structure.png}
+\caption{} 
+\label{fig6}
+\end{figure}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/network_real_network.png}
+\caption{fig7} 
+\label{fig6}
+\end{figure}
+
+\subsection{Reinforcement Learning}
+
+In a reinforcement learning paradigm, agents learn to explore their environment by maximizing rewards. Although prevalent in psychology to explain dopamine-based learning, it has thus far not been applied to autobiographical memory to the author’s knowledge.
+
+The memory network itself is the environment, with the individual nodes being the states in which the agent can be in. Meanwhile, rewards represent the negative valence of traumatic memories as well as the small informative value of non-traumatic memories. Specifically, when the memory network is initialized, a single node will be designated as the “trauma” node and have a large negative valence. Meanwhile, the rest of the nodes will have a small positive valence. In the following experiments there are two variants of this network that are used. One in which only small positive memories are added following the initial trauma, investigating the typical manifestations of PTSD in which symptoms persist despite removal of the threat. The second models a network in which negative memories are constantly being added, representing a person who is actively experiencing trauma.
+
+Finally, the agent is the subconscious processes in the brain that decide whether to continue or terminate retrieval. While SAM uses a stopping rule based on the number of failures to retrieve, the OGM model derives its decisions directly from the environment in the form of rewards.
+
+In the simplest reinforcement learning model, the agent has one action it can take at every node—retrieve—which allows it to move on to the next node as decided by the spreading activation theory. During a single recall session, the agent would continue exploring the network as long as it chooses the retrieve action, and the session ends when retrieval is not chosen or if no memories meet the activation threshold.
+
+The act of deciding whether to retrieve or not is based on the value $v$ of that action. A higher, positive value indicates a greater likelihood of choosing that action, and vice versa for a more negative value.
+
+$$P(a)=\frac{1}{1+e^{-v}}$$
+
+The above is a softmax function that converts the values into a probability. For example, at the starting value of zero, there is a fifty percent chance of retrieving and a fifty percent chance of stopping retrieval. In addition, there is a temperature parameter t that captures how deterministic or “random” the agent is.
+
+\begin{equation}
+    P(a)=\frac{1}{1+e^{-vt}}
+\end{equation}
+
+The values are continuously updated over time based on the rewards $r$ of the node that it encounters using the reward prediction error $\delta$.
+
+\begin{equation}
+    \delta=r+\gamma*V_1-V_0
+\end{equation}
+
+In which $\gamma$ is the discounting factor that determines how much to value future rewards over the current situation. This is important because there is a limit to the number of nodes an agent can reach before terminating retrieval, so the rewards it can reach the fastest should be more highly weighted than those that take more steps to encounter. However, since there is only one value in the simplified model $V_1$ is the same as $V_0$ and thus the equations simplifies.
+
+\begin{equation}
+    \delta=r+(\gamma-1)*V_0
+\end{equation}
+
+This $rpe$ is multiplied by the learning rate parameter $\alpha$ in order to update the current value.
+
+\begin{equation}
+    V_1=V_0+\alpha*\delta
+\end{equation}
+
+In this way, the agent only updates the current value if the reward is different than what it expected. Large negative rewards, such as those encountered with traumatic memories, would cause a sharp decrease in the value such that the probability of choosing the retrieval action again is low. 
+
+Although compelling because of its simplicity, this model may not accurately capture how people actual recall memories. This is because memory networks are complex, and values may differ depending on what node the agent is currently on. For example, it makes sense that someone who is thinking about a fond childhood memory on a playground would be more likely to try to recall it then someone who is remembering the park in which they got assaulted.
+
+At the same time, due to the vast amounts of autobiographical memories stored in long term storage it seems implausible that a unique value would be assigned to each and every one, nor useful given that some memories may only be recalled a few times over one’s life. Therefore, another possibility might be that states are not represented by an individual memory but rather the features of the memory. In other words, being assaulted in a park might create negative associations with other memories at that park, but should not affect memories of being at a cafe for example. In the following section, a new successor-feature reinforcement learning agent is proposed as a compromise between plausible speed and flexibility.
+
+\subsection{Successor-Feature Learning}
+
+The idea of successor representation was first explored by Dayan \cite{dayan_improving_1993} in which he postulated that agents could generalize knowledge from one state to another by how similar the "successors" or predicted future states are. It follows that these similar states can then be grouped together when learning their values. In the context of memory retrieval, memory nodes that take place at the same time, location, have similar semantic meaning, involve the same person, etc. are more likely to lead to a group of similar nodes and thus have similar reward outcomes. These particular details of the memory will be called \textit{features} going forward.
+
+Barreto et. al \cite{barreto_successor_nodate} explains how to decouple reward learning from dynamics learning, or how the features relate to each other. First, reward is calculated as the dot product between $\phi$ and $\mathbf{w}$, in which $\phi$ represents a vector of the features of a memory and $\mathbf{w}$ the weights, or predicted immediate rewards, of those features.
+
+\begin{equation}
+    r=\mathbf{w} \cdot \phi
+\end{equation}
+
+(Although the theory allows for continuous inputs of features, for the sake of simplicity $\phi$ will be a one-hot encoding in which a memory either has a feature or does not). Because of this decomposition, there are now two prediction errors to keep track of. Let's deal with the prediction error of the $\phi$ first, which will be tracked as $\delta_\psi$.
+
+\begin{equation}
+    \delta_\psi=\phi_{prev}+\gamma*\psi_1-\psi_0
+\end{equation}
+
+\begin{equation}
+    \psi_1=\alpha_\psi*\delta_\psi
+\end{equation}
+
+$\psi$ can be thought of as a matrix containing the expected discounted sum of features when any given feature is active. Given memories in a group that share features $i$ and $j$, it would be expected that $\psi_{(i,j)}$ would have higher values since it is more likely to jump to another memory node that shares the same features than one that does not. Although at first the agent will not understand the structure of the memory network, it does so over time by simply observing the features of the current node and comparing it to the features it expected in the previous node.
+
+The next prediction error is $\mathbf{w}$, which is calculated similarly.
+
+\begin{equation}
+    \delta_\mathbf{w}=r-w_f
+\end{equation}
+
+in which $w_f$ is the set of weights associated with the features of the current memory.
+
+\begin{equation}
+    \mathbf{w_1}=\alpha_*\delta_\mathbf{w}
+\end{equation}
+
+Because $\mathbf{w}$ is only capturing immediate reward, there is no gamma involved in the update as there is for $\psi$. Finally, the overall value of a given state and its associated $\psi$ and $\mathbf{w}$ is simply the dot product of the two.
+
+\begin{equation}
+    V=\mathbf{w} \cdot \psi
+\end{equation}
+
+This is value that will be used in the policy as described before in Equation 4.
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/network_toy_search_paths.png}
+\caption{} 
+\label{fig8}
+\end{figure}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/network_toy_memory_strength.png}
+\caption{} 
+\label{fig9}
+\end{figure}
+
+\subsection{Credit Specificity ($\kappa$)}
+
+Although successor feature learning is compelling as an alternative to single value learning, it is possible that people rely on a combination of both strategies to produce a spectrum of behavior. To capture this, a constant feature is added to every memory node with weight $w_0$
+
+\subsection{Simulations}
+
+In all of the following simulations, a memory network initialized with five groups of twenty memory nodes for one hundred memory nodes in total. At this point there are no trauma memories and all nodes give a uniform positive reward. On this network 150 time steps are taken, in which during each time step a retrieval is made, a new group of twenty memories are added, and all memories are decayed with $d=0.1$. This represents a realistic memory history for a person in which older memories are decayed while newer memories are more easily available, and connections between specific groups of memories emerge.
+
+At this point, the trauma group is introduced, with a single memory node that has a large negative reward. 600 more time steps are taken, again with one retrieval, a new group of twenty memories, and a memory decay. This is meant to represent how a person responds to memory recall after the traumatic event. An agent exhibiting OGM-like symptoms would terminate retrieval at the cue at this point, while those with specific memories would continue past the cue and usually until the maximum retrieval length. The former is classified as a general recall while the latter is a specific recall. Thus, a high proportion of general recalls would represent an agent with OGM.
+
+Each of these 750 time step runs (150 warm-up + 600 post-trauma) is repeated for ten runs to produce confidence bands for the below graphs.
+
+\section{Results}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/1_answers_timeline.png}
+\caption{Proportion of general answers over time for two conditions, global and local credit. General answers are defined as a retrieval attempt that is terminated at the cue rather than going deeper into the network. The global credit condition terminates nearly every attempt at the cue following the trauma, while the local credit is able to remain specific.} 
+\label{fig1}
+\end{figure}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/2_blame_global_credit.png}
+\caption{Learned weights over time for the global credit condition. Despite the learned weights closely approaching 0, the agent is not able to explore the memory network and learn positive rewards.} 
+\label{fig2}
+\end{figure}
+
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/3_time_in_ogm.png}
+\caption{Proportion of general answers over total answers for different content shares. There appears to be a "tipping point" between content shares of 0.95 and 0.8 at which the agent changes sharply from mostly specific to mostly general} 
+\label{fig3}
+\end{figure}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots_new/3_over_time.png}
+\caption{Probability of choosing general answers at a given time step based on content share. The closer the content share is to 0 (global credit), the more likely the model is to choose a general answer.} 
+\label{fig4}
+\end{figure}
+
+Overall, content share appears to be the main mechanism by which OGM-like behavior is produced in this memory model. In the first simulation (fig. 1) just global and local credit was compared to each other (content share 0 and 1 respectively). While local credit continues to have nearly all specific recalls even after the addition of the trauma memory, global credit quickly turns general. This is due to blame from the high negative reward being incorrectly assigned to all memories through the bias term, rather than remaining feature and group specific like it does with local credit.
+
+Looking closer at the learned weights for the global credit condition (fig. 2), it is clear that although the aversion to the trauma memory does decay over time (with value decay set to 0.01) that is not enough rescue the global credit agent from remaining general. On the other hand, the local credit agent is able to quickly regain a positive value for non trauma memories because of it's ability to remain specific and explore.
+
+Figures 3 and 4 look at a spectrum of content share values rather than the two extremes of global and local credit. In Figure 3, It appears that consistently general and consistently specific recall are stable across neighboring content share values, with a sharp transition in between 0.95 and 0.8 in which the behavior shifts.
+
+For the individual content share values over time in figure 4, it can be seen that the threshold values of content share settle into an intermediate, somewhat random amount of OGM-like behavior. This is due the fact that some runs quickly shift to mostly general, while other runs stay at mostly specific.
+
+\section{Discussion}
+
+In this paper a computational model of the mechanisms behind OGM in people in trauma is presented. Specifically, the decision on whether or not to continue or stop retrieval is modeled as a reinforcement learning agent traversing through a dynamic memory network. In this model the variance of one parameter, content share, is able to calibrate the probability of producing the OGM-like behavior of terminating every retrieval attempt at the cue. This is due to the fact that blame from the highly negative reward of the trauma memory is appropriately spread to otherwise benign memories in the bias term, and this maladaptive behavior is maintained due to the inability to explore the network again.
+
+The above mechanism follows from the functional avoidance hypothesis of the CAR-FA-X model, and is specifically relevant to PTSD. However, it is important to note that not all people who experience trauma will inevitably get OGM. The model predicts that those with relatively high content share will be able to stay specific even after a trauma, appropriately avoiding only the memories that are closely associated to the trauma at first. Eventually, as memories continue to be retrieved the once negative value of most features will be unlearned as the agent realizes that the network is safe to explore. Even for the agents that have shifted to a general retrieval state, for those with intermediate content share values for the agents to spontaneously recover once the agent explores its first memory through random chance.
+
+On the other hand, it is also not to say having a low content share value invariably leads to OGM in this model. First of all, all agents maintained specific retrievals before the trauma was introduced. Additionally, the valence of the trauma memory determines the content share threshold at which the behavior switches from specific to general. A lower valence trauma memory has a lower content share threshold and thus a wider band of specific retrieval and vice versa.
+
+There are some limitations to this model however. As stated previously most of the parameters were chosen arbitrarily to have plausible values, but without fitting to behavioral data it is uncertain if this is actually accurate to how humans recall autobiographical memories. Additionally, comparisons between the different content share conditions don't take into the extra computational time and space that having successor representations of features would take, nor is it exactly understand how those features might be stored in the brain. Future studies should aim to expand on this model by exploring the behavioral manifestations of OGM as well as its biological underpinnings.
+
+One parameter in particular that was left out in this model is the notion of value decay \cite{kato_forgetting_2016,kato_striatal_2025}. It is possible that the negative values from the first encounter with a trauma memory is able to fade over time, and thus OGM could be spontaneously resolved once the values get decayed enough. On the other hand, it is also possible that traumatic memories are more salient than other memories due to their emotional content, thus causing the avoidance to be reinforced regardless of value decay. With both of these additional components, it would be interesting to study both the relapse to and recovery from OGM following multiple exposures to the trauma memory.
+
+But regardless, this study serves as a proof-of-concept of using a computational model to simulate OGM behaviors associated with PTSD. It synthesizes theories of the mechanisms of OGM \cite{williams_autobiographical_2007}, foundational models of memory \cite{anderson_spreading_1983}, and variations of reinforcement learning \cite{barreto_successor_nodate} into a single cognitive model. The hope is that with further research and understanding of this disorder more targeted treatment can be developed to help improve autobiographical memory recall in patients with PTSD.
+
+\bibliographystyle{splncs04}
+\bibliography{bibliography}
+
+
+\end{document}
