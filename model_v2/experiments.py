@@ -13,6 +13,13 @@ Protocol (every run)
    group, the trauma's included: the trauma gets no special access.
    cue = "trauma" when the trauma group was the cue, otherwise "other".
 
+In the intervention experiment, measured retrievals INTERVENTION_AT + 1 ..
+INTERVENTION_AT + N are forced specific retrievals (cue = "forced"): each is
+cued by a random non-trauma group and its first step lands on a random
+memory of that group (the same mechanism as the first recall); the agent
+then learns and decides as usual. Up to INTERVENTION_AT the run is identical
+to the matching spectrum run.
+
 The network grows by one 20-memory group after every retrieval (DELTA).
 
 Experiments
@@ -25,21 +32,27 @@ how the reward-learning rate alpha_w is split between memory content
 main         Local vs global credit (kappa 1 and 0) at DEFAULT_DECAY
              (0: learned values do not fade); the other DECAY_RATES show what
              letting them fade adds.
-spectrum     Credit specificities (SPECTRUM_KAPPAS) at the main settings, for each
-             trauma valence in SPECTRUM_VALENCES (adding milder valences
-             explores how the tipping point depends on severity).
+spectrum     Credit specificities (SPECTRUM_KAPPAS) at the main settings.
+severity     A finer grid of credit specificities (SEVERITY_KAPPAS) for each
+             trauma valence in SEVERITY_VALENCES: how the tipping point
+             depends on how bad the trauma is.
 runlength    RUNLENGTH_KAPPAS with a longer measured phase (LONG_MEASURED).
              Same seeds, so each run continues the matching default-length
              run exactly.
+intervention INTERVENTION_KAPPAS x INTERVENTION_DOSES forced specific
+             retrievals, starting after INTERVENTION_AT measured retrievals.
 
-A condition is (credit_specificity, decay_rate, trauma_valence); conditions shared
-between experiments are run once.
+A condition is (credit_specificity, decay_rate, trauma_valence), plus the
+number of forced retrievals for the intervention; conditions shared between
+experiments are run once.
 
 Output (in data/, or data_quick/ with --quick)
 ------
 trials.csv   one row per retrieval: credit_specificity, decay_rate,
              trauma_valence, seed, run_length (measured retrievals in that
-             run), phase (warmup / measured), trial, cue (trauma / other),
+             run), n_forced (forced retrievals in that run, 0 outside the
+             intervention), phase (warmup / measured), trial, cue (trauma /
+             other / forced),
              outcome (specific / general), stop_cause (agent_stop /
              dead_end / max_steps), length (memories visited),
              trauma_encounter, and - measured trials only - w_bias (the
@@ -50,6 +63,16 @@ toy/toy.json (--toy) the same model on a small network (TOY), at TOY
              credit specificities with many seeds: the network's structure, every
              run's outcomes, mean memory strength per node at TOY times, and a
              few example search paths.
+thresholds.csv (--thresholds) for each trauma valence in THRESHOLD_VALENCES
+             and seed, the credit specificity at which that run tips into
+             answering generally, found by bisection on kappa (to within
+             THRESHOLD_TOL): kappa_general (highest kappa seen to go general),
+             kappa_specific (lowest kappa seen to stay specific), threshold
+             (their midpoint), status (found / never: specific even at kappa
+             0 / always: general even at kappa 1) and runs. "Goes general" is
+             an episode, as in the notebook: general answers to other cues
+             spanning at least 50 measured retrievals. Bisection assumes a run
+             that goes general at some kappa also does at every lower kappa.
 network/snapshots.json   (--snapshots) SNAPSHOT_RUNS (credit_specificity, seed)
              re-run with the same seed: their outcomes and, at
              SNAPSHOT_TIMES, the network at the level of groups (each group's
@@ -66,6 +89,7 @@ Usage
     python experiments.py --quick         # tiny smoke test -> data_quick/
     python experiments.py --only main --workers 6 --seeds 5
     python experiments.py --snapshots     # real-network snapshots (after the spectrum runs)
+    python experiments.py --thresholds    # tipping point per trauma valence and seed
     python experiments.py --toy           # toy network
 """
 import argparse
@@ -113,9 +137,17 @@ CONFIG = {
     "decay_rates": [0, 0.01, 0.02],     # what fading adds (main experiment)
     "n_seeds": 10,
     "spectrum_kappas": [1, 0.9, 0.85, 0.8, 0.75, 0.5, 0.25, 0],
-    "spectrum_valences": [-50],     # trauma severity; add milder values (e.g. -25, -10) to explore it
+    "severity_kappas": [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0],
+    "severity_valences": [-10, -25, -50, -100],   # trauma valence (severity check)
     "runlength_kappas": [1, 0.8, 0.75, 0.5, 0],   # run-length check
     "long_measured": 1500,
+    # forced-retrieval intervention
+    "intervention_kappas": [0.8, 0.75, 0.5, 0.25, 0],
+    "intervention_doses": [1, 3, 10, 30],    # forced specific retrievals in a row
+    "intervention_at": 100,                  # measured retrievals before the first
+    # tipping point by bisection (--thresholds)
+    "threshold_valences": [-10, -15, -20, -25, -35, -50, -75, -100, -150, -200],
+    "threshold_tol": 1 / 64,                 # final bracket width on kappa
     # network snapshots (--snapshots)
     "snapshot_runs": [[1, 0], [0.8, 3], [0.5, 0], [0, 0]],   # [credit_specificity, seed]
     "snapshot_times": [0, 150, 300, 550],   # measured retrievals done
@@ -141,25 +173,29 @@ TOY = {
 }
 
 QUICK = {"warmup": 10, "measured": 20, "n_seeds": 2, "snapshot_times": [0, 5, 10, 15],
-         "long_measured": 40}
+         "long_measured": 40, "intervention_at": 5, "intervention_doses": [1, 3],
+         "severity_kappas": [1, 0.5, 0], "severity_valences": [-10, -50],
+         "threshold_valences": [-10, -50], "threshold_tol": 0.25}
 
 # Settings that change what a single run does (the cache key).
 RUN_KEYS = ["model_version", "n_memories", "num_groups", "group_features", "max_assoc_strength",
             "choice_temp", "trace_time", "delta", "max_steps", "alpha_psi", "alpha_w", "gamma", "temp",
             "warmup", "measured"]
-EXPERIMENTS = ["main", "spectrum", "runlength"]
+EXPERIMENTS = ["main", "spectrum", "severity", "runlength", "intervention"]
 
 
 def experiments(cfg):
     """{experiment: (conditions, n_seeds, measured)}; a condition is
-    (credit_specificity, decay_rate, trauma_valence)."""
+    (credit_specificity, decay_rate, trauma_valence[, n_forced])."""
     tv, d0 = cfg["trauma_valence"], cfg["default_decay"]
     main = [(c, d, tv) for d in cfg["decay_rates"] for c in (1, 0)]
-    spectrum = [(c, d0, v) for v in cfg["spectrum_valences"] for c in cfg["spectrum_kappas"]]
+    spectrum = [(c, d0, tv) for c in cfg["spectrum_kappas"]]
+    severity = [(c, d0, v) for v in cfg["severity_valences"] for c in cfg["severity_kappas"]]
     runlength = [(c, d0, tv) for c in cfg["runlength_kappas"]]
+    intervention = [(c, d0, tv, k) for c in cfg["intervention_kappas"] for k in cfg["intervention_doses"]]
     n, m = cfg["n_seeds"], cfg["measured"]
-    return {"main": (main, n, m), "spectrum": (spectrum, n, m),
-            "runlength": (runlength, n, cfg["long_measured"])}
+    return {"main": (main, n, m), "spectrum": (spectrum, n, m), "severity": (severity, n, m),
+            "runlength": (runlength, n, cfg["long_measured"]), "intervention": (intervention, n, m)}
 
 
 def run_one(job, observe=None):
@@ -169,9 +205,11 @@ def run_one(job, observe=None):
     measured retrieval t + 1 (t = retrievals done so far) and once more at
     the end (t = measured). It must not draw random numbers or change the
     agent, so the run is identical with or without it."""
-    (kappa, decay, trauma_valence), seed, cfg = job
+    (kappa, decay, trauma_valence, *forced), seed, cfg = job
+    n_forced = forced[0] if forced else 0
     random.seed(seed)
     np.random.seed(seed)
+    pick = random.Random(10_000 + seed)     # forced retrievals' cues, kept off the main stream
 
     env = model.Memory(cfg["n_memories"], num_groups=cfg["num_groups"],
                        group_features=cfg["group_features"],
@@ -182,7 +220,7 @@ def run_one(job, observe=None):
     sim = model.Simulator(agent, env)
     run_kw = dict(time=cfg["trace_time"], delta=cfg["delta"])
     base = {"credit_specificity": kappa, "decay_rate": decay, "trauma_valence": trauma_valence,
-            "seed": seed, "run_length": cfg["measured"]}
+            "seed": seed, "run_length": cfg["measured"], "n_forced": n_forced}
 
     def row(logs, i, phase, trial, cue, **extra):
         return {**base, "phase": phase, "trial": trial, "cue": cue,
@@ -202,23 +240,31 @@ def run_one(job, observe=None):
     for t in range(cfg["measured"]):
         if observe:
             observe(t, sim, env, agent, trauma_group)
+        t_forced = t - cfg.get("intervention_at", 0)
         if t == 0:   # the trauma's first recall
             sim.run(1, cfg["max_steps"], cue=trauma_group, start=trauma_node, **run_kw)
+            cue = "trauma"
+        elif 0 <= t_forced < n_forced:   # forced specific retrieval
+            g = pick.choice([k for k in env.groups if k != trauma_group])
+            sim.run(1, cfg["max_steps"], cue=g, start=pick.choice(env.groups[g]["members"]), **run_kw)
+            cue = "forced"
         else:
             sim.run(1, cfg["max_steps"], **run_kw)
-        rows.append(row(logs, -1, "measured", t + 1,
-                        "trauma" if sim.cue_groups[-1] == trauma_group else "other",
+            cue = "trauma" if sim.cue_groups[-1] == trauma_group else "other"
+        rows.append(row(logs, -1, "measured", t + 1, cue,
                         w_bias=agent.w[agent.BIAS], w_trauma=agent.w[trauma_idx].mean()))
     if observe:
         observe(cfg["measured"], sim, env, agent, trauma_group)
     return rows
 
 
-def run_file(runs_dir, cond, seed, length=None):
+def run_file(runs_dir, cond, seed, length=None, forced_at=None):
     """Per-run cache file; length is given only when it differs from the
-    default measured phase."""
-    kappa, decay, tv = cond
+    default measured phase, forced_at only for intervention runs."""
+    kappa, decay, tv, *forced = cond
     tag = f"_n{length}" if length else ""
+    if forced:
+        tag += f"_forced{forced[0]}at{forced_at}"
     return os.path.join(runs_dir, f"kappa{kappa:g}_decay{decay:g}_tv{tv:g}{tag}_seed{seed}.csv")
 
 
@@ -249,7 +295,7 @@ def plan(args):
             length = None if measured == cfg["measured"] else measured
             for c in conds:
                 for s in range(n_seeds):
-                    path = run_file(runs_dir, c, s, length)
+                    path = run_file(runs_dir, c, s, length, cfg["intervention_at"])
                     jobs.setdefault(path, (c, s, run_cfg, path))
         return list(jobs.values())
 
@@ -447,6 +493,69 @@ def toy(out_dir, workers, quick=False):
         json.dump({"config": T, "structure": structure, "kappas": by_kappa}, f)
     print(f"wrote {path}")
 
+def went_general(rows, min_len=50):
+    """Whether a run had an episode: general answers to other cues spanning
+    at least min_len measured retrievals (cues of the trauma group are
+    skipped), as episodes() in analysis.ipynb."""
+    start = None
+    for r in rows:
+        if r["phase"] != "measured" or r["cue"] != "other":
+            continue
+        if r["outcome"] != "general":
+            start = None
+            continue
+        start = r["trial"] if start is None else start
+        if r["trial"] - start + 1 >= min_len:
+            return True
+    return False
+
+
+def threshold_chain(job):
+    """Bisection on kappa for one (trauma valence, seed); each run is read
+    from or saved to the run cache like any other."""
+    valence, seed, cfg, runs_dir = job
+    d0 = cfg["default_decay"]
+
+    def general(kappa):
+        path = run_file(runs_dir, (kappa, d0, valence), seed)
+        if os.path.exists(path):
+            rows = pd.read_csv(path).to_dict("records")
+        else:
+            rows = run_one(((kappa, d0, valence), seed, cfg))
+            pd.DataFrame(rows).to_csv(path, index=False)
+        return went_general(rows)
+
+    out = {"trauma_valence": valence, "seed": seed}
+    if not general(0.0):
+        return {**out, "status": "never", "kappa_general": np.nan, "kappa_specific": 0.0,
+                "threshold": np.nan, "runs": 1}
+    if general(1.0):
+        return {**out, "status": "always", "kappa_general": 1.0, "kappa_specific": np.nan,
+                "threshold": np.nan, "runs": 2}
+    lo, hi, runs = 0.0, 1.0, 2          # lo goes general, hi stays specific
+    while hi - lo > cfg["threshold_tol"] + 1e-12:
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if general(mid) else (lo, mid)
+        runs += 1
+    return {**out, "status": "found", "kappa_general": lo, "kappa_specific": hi,
+            "threshold": (lo + hi) / 2, "runs": runs}
+
+
+def thresholds(cfg, out_dir, runs_dir, digest, workers):
+    """Run the bisections and write <out_dir>/thresholds.csv."""
+    os.makedirs(runs_dir, exist_ok=True)
+    jobs = [(v, s, cfg, runs_dir) for v in cfg["threshold_valences"] for s in range(cfg["n_seeds"])]
+    print(f"{len(jobs)} bisections ({workers} workers)", flush=True)
+    with Pool(workers) as pool:
+        rows = list(tqdm(pool.imap_unordered(threshold_chain, jobs), total=len(jobs),
+                         unit="seed", desc="thresholds", smoothing=0))
+    df = pd.DataFrame(rows).sort_values(["trauma_valence", "seed"], ascending=[False, True])
+    path = os.path.join(out_dir, "thresholds.csv")
+    df.to_csv(path, index=False)
+    with open(os.path.join(out_dir, "params.json"), "w") as f:
+        json.dump({**cfg, "config_hash": digest}, f, indent=2)
+    print(f"wrote {path} ({df['runs'].sum()} runs looked up or run)")
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -457,6 +566,8 @@ def main():
     ap.add_argument("--toy", action="store_true", help="run the toy network (TOY) and write toy/toy.json")
     ap.add_argument("--snapshots", action="store_true",
                     help="re-run SNAPSHOT_RUNS and write network/snapshots.json")
+    ap.add_argument("--thresholds", action="store_true",
+                    help="find each run's tipping point in kappa and write thresholds.csv")
     args = ap.parse_args()
 
     cfg, out_dir, runs_dir, digest, jobs, all_jobs = plan(args)
@@ -464,6 +575,8 @@ def main():
         return toy(out_dir, args.workers, quick=args.quick)
     if args.snapshots:
         return snapshots(cfg, out_dir, runs_dir, args.workers)
+    if args.thresholds:
+        return thresholds(cfg, out_dir, runs_dir, digest, args.workers)
     os.makedirs(runs_dir, exist_ok=True)
 
     todo = [j for j in jobs if not os.path.exists(j[3])]
@@ -478,6 +591,11 @@ def main():
 
     have = [j[3] for j in all_jobs if os.path.exists(j[3])]
     trials = pd.concat([pd.read_csv(p) for p in have], ignore_index=True)
+    # runs cached before the intervention existed have no n_forced column
+    trials["n_forced"] = trials.get("n_forced", pd.Series(0, index=trials.index)).fillna(0).astype(int)
+    cols = list(trials.columns)
+    cols.insert(cols.index("run_length") + 1, cols.pop(cols.index("n_forced")))
+    trials = trials[cols]
     trials.to_csv(os.path.join(out_dir, "trials.csv"), index=False)
     with open(os.path.join(out_dir, "params.json"), "w") as f:
         json.dump({**cfg, "config_hash": digest}, f, indent=2)

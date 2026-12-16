@@ -185,10 +185,10 @@ Thus, spreading activation is determined in part by how many features are
 shared, and nodes naturally cluster within a group.
 
 \begin{equation}
-    S_{ji}=\sum_{f\in i \cup j} S-ln(fan_f)
+    S_{ji}=\sum_{f\in i \cap j} S-ln(fan_f)
 \end{equation}
 
-Where $f \in i \cup j$ is the number of features shared between memory $i$ and
+Where $f \in i \cap j$ is the number of features shared between memory $i$ and
 $j$, $S$ is the max associative strength, and $fan_f$ is the number of nodes
 with feature $f$.
 
@@ -201,15 +201,15 @@ number of groups, decay rate, etc. are chosen arbitrarily to have plausible
 values.
 
 \begin{figure}
-\includegraphics{plots_new/network_toy_network_structure.png}
+\includegraphics{plots/network_toy_network_structure.png}
 \caption{} 
-\label{fig6}
+\label{memory_structure}
 \end{figure}
 
 \begin{figure}
-\includegraphics[width=\textwidth]{plots_new/network_real_network.png}
+\includegraphics[width=\textwidth]{plots/network_real_network.png}
 \caption{fig7} 
-\label{fig6}
+\label{memory_growth_and_decay}
 \end{figure}
 
 \subsection{Reinforcement Learning}
@@ -224,17 +224,10 @@ The memory network itself is the environment, with the individual nodes being
 the states in which the agent can be in.
 Meanwhile, rewards represent the negative valence of traumatic memories as well
 as the small informative value of non-traumatic memories.
-Specifically, when the memory network is initialized,
+Specifically,
 a single node will be designated as the “trauma” node and have a large negative
 valence.
 Meanwhile, the rest of the nodes will have a small positive valence.
-In the following experiments there are two variants of this network that are
-used.
-One in which only small positive memories are added following the initial
-trauma, investigating the typical manifestations of PTSD in which symptoms
-persist despite removal of the threat.
-The second models a network in which negative memories are constantly being
-added, representing a person who is actively experiencing trauma.
 
 Finally, the agent is the subconscious processes in the brain that decide
 whether to continue or terminate retrieval.
@@ -263,7 +256,7 @@ In addition, there is a temperature parameter t that captures how deterministic
 or “random” the agent is.
 
 \begin{equation}
-    P(a)=\frac{1}{1+e^{-vt}}
+    P(a)=\frac{1}{1+e^{-v/\tau}}
 \end{equation}
 
 The values are continuously updated over time based on the rewards $r$ of the
@@ -299,7 +292,7 @@ would cause a sharp decrease in the value such that the probability of choosing
 the retrieval action again is low.
 
 Although compelling because of its simplicity, this model may not accurately
-capture how people actual recall memories.
+capture how people actually recall memories.
 This is because memory networks are complex, and values may differ depending on
 what node the agent is currently on.
 For example, it makes sense that someone who is thinking about a fond childhood
@@ -340,7 +333,7 @@ in which $\phi$ represents a vector of the features of a memory and $\mathbf{w}$
 the weights, or predicted immediate rewards, of those features.
 
 \begin{equation}
-    r=\mathbf{w} \cdot \phi
+    \hat{r}=\mathbf{w} \cdot \phi
 \end{equation}
 
 (Although the theory allows for continuous inputs of features,
@@ -356,7 +349,7 @@ which will be tracked as $\delta_\psi$.
 \end{equation}
 
 \begin{equation}
-    \psi_1=\alpha_\psi*\delta_\psi
+    \psi_1=\psi_0+\alpha_\psi*\delta_\psi
 \end{equation}
 
 $\psi$ can be thought of as a matrix containing the expected discounted sum of
@@ -372,37 +365,30 @@ node and comparing it to the features it expected in the previous node.
 The next prediction error is $\mathbf{w}$, which is calculated similarly.
 
 \begin{equation}
-    \delta_\mathbf{w}=r-w_f
+    \delta_\mathbf{w}=r-\hat{r}
 \end{equation}
 
-in which $w_f$ is the set of weights associated with the features of the current
-memory.
-
 \begin{equation}
-    \mathbf{w_1}=\alpha_*\delta_\mathbf{w}
+    \mathbf{w'}=\mathbf{w}+\alpha_\mathbf{w}*\delta_\mathbf{w}
 \end{equation}
 
 Because $\mathbf{w}$ is only capturing immediate reward,
 there is no gamma involved in the update as there is for $\psi$.
 Finally, the overall value of a given state and its associated $\psi$ and
-$\mathbf{w}$ is simply the dot product of the two.
+$\mathbf{w}$ is simply the dot product of the two, with $\psi_c$ representing
+the features that can be encountered from that point rather than the features
+that it has already encountered.
 
 \begin{equation}
-    V=\mathbf{w} \cdot \psi
+    V=\mathbf{w} \cdot \psi_c
 \end{equation}
 
 This is value that will be used in the policy as described before in Equation 4.
 
 \begin{figure}
-\includegraphics[width=\textwidth]{plots_new/network_toy_search_paths.png}
+\includegraphics[width=\textwidth]{plots/network_toy_search_paths.png}
 \caption{} 
-\label{fig8}
-\end{figure}
-
-\begin{figure}
-\includegraphics[width=\textwidth]{plots_new/network_toy_memory_strength.png}
-\caption{} 
-\label{fig9}
+\label{sample_search}
 \end{figure}
 
 \subsection{Credit Specificity ($\kappa$)}
@@ -411,7 +397,40 @@ Although successor feature learning is compelling as an alternative to single
 value learning, it is possible that people rely on a combination of both
 strategies to produce a spectrum of behavior.
 To capture this, a constant feature is added to every memory node with weight
-$w_0$
+$\mathbf{w_0}$. The equations above do not change with the addition of this additional
+feature, but for sake of explanation let's break up the weights into $\mathbf{w_0}$ and
+$\mathbf{w_i}$ to represent the non constant feature weights.
+
+\begin{equation}
+    \mathbf{w'_0}=\mathbf{w_0}+\alpha_\mathbf{w_0}*\delta_\mathbf{w}
+\end{equation}
+
+\begin{equation}
+    \mathbf{w'_i}=\mathbf{w_i}+\alpha_\mathbf{w_i}*\delta_\mathbf{w}
+\end{equation}
+
+A new parameter called $\kappa$ or credit specificity controls the weighting of
+the two alphas. 
+
+\begin{equation}
+    \mathbf{w'_0}=\mathbf{w_0}+(1-\mathbf{\kappa})*\alpha_\mathbf{w_0}*\delta_\mathbf{w}
+\end{equation}
+
+\begin{equation}
+    \mathbf{w'_i}=\mathbf{w_i}+\mathbf{\kappa}*\alpha_\mathbf{w_i}*\delta_\mathbf{w}
+\end{equation}
+
+An agent with $\kappa=0$ will only update the weights for the constant feature,
+with all other weights set to 0.
+Thus, it will only base its decision on whether to continue or stop retrieval on
+that one weight.
+This will also be known as global credit.
+On the other hand, an agent with $\kappa=1$ will instead keep its $\mathbf{w_0}$
+at 0 and essentially disregard it in favor of the nontrivial features.
+This will be known as local credit.
+$\kappa$ values can take on intermediate values between 0 and 1, reflecting the
+individual variability in how much people learn to associate reward from
+memories to retrieval in general or the specific features of that memory.
 
 \subsection{Simulations}
 
@@ -419,15 +438,24 @@ In all of the following simulations, a memory network initialized with five
 groups of twenty memory nodes for one hundred memory nodes in total.
 At this point there are no trauma memories and all nodes give a uniform positive
 reward.
-On this network 150 time steps are taken, in which during each time step a
-retrieval is made, a new group of twenty memories are added,
-and all memories are decayed with $d=0.1$.
+During each retrieval the agent starts at a cue.
+The cue contains the three features that are shared in a particular group, but
+otherwise does not give a reward or is a node in the memory network.
+The only purpose of the cue is to give the agent a "landing pad" at which it can
+decide to continue retrieval by exploring the group and eventually the network
+as a whole, or stop at the cue and give a "general" answer.
+
+On this network 150 time steps are taken, in which a retrieval is made, a new
+group of twenty memories are added, and all memories are decayed with $d=0.5$.
 This represents a realistic memory history for a person in which older memories
 are decayed while newer memories are more easily available,
 and connections between specific groups of memories emerge.
 
 At this point, the trauma group is introduced, with a single memory node that
 has a large negative reward.
+The subsequent cue is placed in the trauma group, and the agent is guaranteed
+to encounter the trauma memory to ensure that it learns the large negative
+reward.
 600 more time steps are taken, again with one retrieval,
 a new group of twenty memories, and a memory decay.
 This is meant to represent how a person responds to memory recall after the
@@ -439,44 +467,53 @@ The former is classified as a general recall while the latter is a specific
 recall.
 Thus, a high proportion of general recalls would represent an agent with OGM.
 
+Interventions for OGM and trauma in general commonly involve exposure to
+memories which involve people recalling memories.
+In particular, Memory Specificity Training (MeST) involves training the
+specificity of the memory directly. To simulate this, additional retrievals for
+agents in a OGM state in which they are guaranteed to recall specific
+memories are tested to see if they would recover.
+
 Each of these 750 time step runs (150 warm-up + 600 post-trauma)
 is repeated for ten runs to produce confidence bands for the below graphs.
 
 \section{Results}
 
 \begin{figure}
-\includegraphics[width=\textwidth]{plots_new/1_answers_timeline.png}
+\includegraphics[width=\textwidth]{plots/1_answers_timeline.png}
 \caption{Proportion of general answers over time for two conditions,
 global and local credit.
 General answers are defined as a retrieval attempt that is terminated at the cue
 rather than going deeper into the network.
 The global credit condition terminates nearly every attempt at the cue following
 the trauma, while the local credit is able to remain specific.}
-\label{fig1}
+\label{exp_1}
 \end{figure}
 
 \begin{figure}
-\includegraphics[width=\textwidth]{plots_new/3_blame_left.png}
-\caption{Learned weights over time for the global credit condition.
-Despite the learned weights closely approaching 0,
-the agent is not able to explore the memory network and learn positive rewards.}
-\label{fig2}
-\end{figure}
-
-
-\begin{figure}
-\includegraphics[width=\textwidth]{plots_new/3_general_answers.png}
+\includegraphics[width=\textwidth]{plots/3_general_answers.png}
 \caption{Proportion of general answers over total answers for different content
 shares.
 There appears to be a "tipping point" between content shares of 0.95 and 0.8 at
 which the agent changes sharply from mostly specific to mostly general}
-\label{fig3}
+\label{credit_specificity}
 \end{figure}
 
+\begin{figure}
+\includegraphics[width=\textwidth]{plots/3_severity_threshold.png}
+\caption{Threshold at which }
+\label{threshold_severity}
+\end{figure}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots/4_forced_retrieval.png}
+\caption{}
+\label{recovery}
+\end{figure}
 
 Overall, content share appears to be the main mechanism by which OGM-like
 behavior is produced in this memory model.
-In the first simulation (fig. 1) just global and local credit was compared to
+In the first simulation (fig. 4) just global and local credit was compared to
 each other (content share 0 and 1 respectively).
 While local credit continues to have nearly all specific recalls even after the
 addition of the trauma memory, global credit quickly turns general.
@@ -484,21 +521,32 @@ This is due to blame from the high negative reward being incorrectly assigned to
 all memories through the bias term, rather than remaining feature and group
 specific like it does with local credit.
 
-Looking closer at the learned weights for the global credit condition (fig. 2),
-it is clear that although the aversion to the trauma memory does decay over time
-(with value decay set to 0.01) that is not enough rescue the global credit agent
-from remaining general.
-On the other hand, the local credit agent is able to quickly regain a positive
-value for non trauma memories because of it's ability to remain specific and
-explore.
-
-Figure 3 looks at a spectrum of content share values rather than the two
+Figure 5 looks at a spectrum of content share values rather than the two
 extremes of global and local credit.
 It appears that consistently general and consistently specific recall are stable
 across neighboring content share values, with a sharp transition in between 0.95
-and 0.8 in which the behavior shifts.
+and 0.7 in which the behavior shifts from specific to general.
+
+This "$\kappa$ threshold" can vary with the severity of trauma as shown in
+figure 6, in which the blue shaded region represents combinations of $\kappa$
+and trauma valence that lead to specific behavior and vice versa for the red
+shaded region.
+
+The intervention simulations show that forcing specific retrievals can be
+effective for recovering agents from a general retrieval style.
+However, this effect and the number of specific retrievals needed is largely
+dependent on the $\kappa$ value of the agent (fig. 7).
+For example, agents with $\kappa$ 0.5 or under remained general even after 10
+specific retrievals, suggesting that the $w_0$ was so negative to begin with
+that it was not sufficient to bring it back to a baseline.
 
 \section{Discussion}
+
+\begin{figure}
+\includegraphics[width=\textwidth]{plots/network_toy_memory_strength.png}
+\caption{} 
+\label{local_vs_global}
+\end{figure}
 
 In this paper a computational model of the mechanisms behind OGM in people in
 trauma is presented.

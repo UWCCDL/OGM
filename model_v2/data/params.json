@@ -32,8 +32,26 @@
     0.25,
     0
   ],
-  "spectrum_valences": [
-    -50
+  "severity_kappas": [
+    1,
+    0.95,
+    0.9,
+    0.85,
+    0.8,
+    0.7,
+    0.6,
+    0.5,
+    0.4,
+    0.3,
+    0.2,
+    0.1,
+    0
+  ],
+  "severity_valences": [
+    -10,
+    -25,
+    -50,
+    -100
   ],
   "runlength_kappas": [
     1,
@@ -43,6 +61,33 @@
     0
   ],
   "long_measured": 1500,
+  "intervention_kappas": [
+    0.8,
+    0.75,
+    0.5,
+    0.25,
+    0
+  ],
+  "intervention_doses": [
+    1,
+    3,
+    10,
+    30
+  ],
+  "intervention_at": 100,
+  "threshold_valences": [
+    -10,
+    -15,
+    -20,
+    -25,
+    -35,
+    -50,
+    -75,
+    -100,
+    -150,
+    -200
+  ],
+  "threshold_tol": 0.015625,
   "snapshot_runs": [
     [
       1,
