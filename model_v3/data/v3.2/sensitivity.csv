@@ -1,0 +1,226 @@
+variant,trauma_valence,seed,status,level_general,level_specific,threshold,runs,pre_general
+default,-25,0,found,10,9,10,7,0.03
+default,-25,1,found,11,10,11,8,0.04
+default,-25,2,found,11,10,11,8,0.0
+default,-50,0,found,7,6,7,7,0.03
+default,-50,1,found,7,6,7,7,0.04
+default,-50,2,found,6,5,6,8,0.0
+default,-100,0,found,4,3,4,7,0.03
+default,-100,1,found,4,3,4,7,0.04
+default,-100,2,found,4,3,4,7,0.0
+pool 25,-25,0,found,6,5,6,7,0.09
+pool 25,-25,1,found,6,5,6,7,0.11
+pool 25,-25,2,found,6,5,6,7,0.06
+pool 25,-50,0,found,4,3,4,6,0.09
+pool 25,-50,1,found,4,3,4,6,0.11
+pool 25,-50,2,found,4,3,4,6,0.06
+pool 25,-100,0,found,2,1,2,7,0.09
+pool 25,-100,1,found,2,1,2,7,0.11
+pool 25,-100,2,found,2,1,2,7,0.06
+pool 100,-25,0,found,21,20,21,8,0.07
+pool 100,-25,1,found,20,19,20,8,0.02
+pool 100,-25,2,found,19,18,19,7,0.02
+pool 100,-50,0,found,12,11,12,8,0.07
+pool 100,-50,1,found,12,11,12,8,0.02
+pool 100,-50,2,found,13,12,13,7,0.02
+pool 100,-100,0,found,6,5,6,8,0.07
+pool 100,-100,1,found,7,6,7,7,0.02
+pool 100,-100,2,found,7,6,7,7,0.02
+1 pool feature per memory,-25,0,found,18,17,18,8,0.02
+1 pool feature per memory,-25,1,found,16,15,16,7,0.03
+1 pool feature per memory,-25,2,found,17,16,17,8,0.03
+1 pool feature per memory,-50,0,found,11,10,11,8,0.02
+1 pool feature per memory,-50,1,found,10,9,10,7,0.03
+1 pool feature per memory,-50,2,found,11,10,11,8,0.03
+1 pool feature per memory,-100,0,found,6,5,6,8,0.02
+1 pool feature per memory,-100,1,found,6,5,6,8,0.03
+1 pool feature per memory,-100,2,found,6,5,6,8,0.03
+4 pool features per memory,-25,0,found,8,7,8,8,0.07
+4 pool features per memory,-25,1,found,7,6,7,7,0.1
+4 pool features per memory,-25,2,found,6,5,6,8,0.11
+4 pool features per memory,-50,0,found,5,4,5,8,0.07
+4 pool features per memory,-50,1,found,5,4,5,8,0.1
+4 pool features per memory,-50,2,found,5,4,5,8,0.11
+4 pool features per memory,-100,0,found,3,2,3,8,0.07
+4 pool features per memory,-100,1,found,3,2,3,8,0.1
+4 pool features per memory,-100,2,found,3,2,3,8,0.11
+"half network (1,560)",-25,0,found,11,10,11,8,0.0
+"half network (1,560)",-25,1,found,11,10,11,8,0.0
+"half network (1,560)",-25,2,found,10,9,10,7,0.0
+"half network (1,560)",-50,0,found,5,4,5,8,0.0
+"half network (1,560)",-50,1,found,7,6,7,7,0.0
+"half network (1,560)",-50,2,found,6,5,6,8,0.0
+"half network (1,560)",-100,0,found,4,3,4,7,0.0
+"half network (1,560)",-100,1,found,3,2,3,8,0.0
+"half network (1,560)",-100,2,found,3,2,3,8,0.0
+"double network (6,200)",-25,0,found,12,11,12,8,0.19
+"double network (6,200)",-25,1,found,10,9,10,7,0.1
+"double network (6,200)",-25,2,found,11,10,11,8,0.16
+"double network (6,200)",-50,0,found,7,6,7,7,0.19
+"double network (6,200)",-50,1,found,7,6,7,7,0.1
+"double network (6,200)",-50,2,found,7,6,7,7,0.16
+"double network (6,200)",-100,0,found,4,3,4,7,0.19
+"double network (6,200)",-100,1,found,4,3,4,7,0.1
+"double network (6,200)",-100,2,found,4,3,4,7,0.16
+warm-up 300,-25,0,found,11,10,11,8,0.07
+warm-up 300,-25,1,found,12,11,12,8,0.1
+warm-up 300,-25,2,found,11,10,11,8,0.11
+warm-up 300,-50,0,found,6,5,6,8,0.07
+warm-up 300,-50,1,found,8,7,8,8,0.1
+warm-up 300,-50,2,found,7,6,7,7,0.11
+warm-up 300,-100,0,found,3,2,3,8,0.07
+warm-up 300,-100,1,found,4,3,4,7,0.1
+warm-up 300,-100,2,found,4,3,4,7,0.11
+warm-up 1200,-25,0,found,11,10,11,8,0.01
+warm-up 1200,-25,1,found,11,10,11,8,0.01
+warm-up 1200,-25,2,found,10,9,10,7,0.01
+warm-up 1200,-50,0,found,7,6,7,7,0.01
+warm-up 1200,-50,1,found,6,5,6,8,0.01
+warm-up 1200,-50,2,found,7,6,7,7,0.01
+warm-up 1200,-100,0,found,4,3,4,7,0.01
+warm-up 1200,-100,1,found,4,3,4,7,0.01
+warm-up 1200,-100,2,found,4,3,4,7,0.01
+alpha_w 0.05,-25,0,found,20,19,20,8,0.03
+alpha_w 0.05,-25,1,found,18,17,18,8,0.03
+alpha_w 0.05,-25,2,found,17,16,17,8,0.03
+alpha_w 0.05,-50,0,found,12,11,12,8,0.03
+alpha_w 0.05,-50,1,found,11,10,11,8,0.03
+alpha_w 0.05,-50,2,found,11,10,11,8,0.03
+alpha_w 0.05,-100,0,found,7,6,7,7,0.03
+alpha_w 0.05,-100,1,found,7,6,7,7,0.03
+alpha_w 0.05,-100,2,found,7,6,7,7,0.03
+alpha_w 0.2,-25,0,found,6,5,6,8,0.02
+alpha_w 0.2,-25,1,found,8,7,8,8,0.03
+alpha_w 0.2,-25,2,found,6,5,6,8,0.05
+alpha_w 0.2,-50,0,found,3,2,3,8,0.02
+alpha_w 0.2,-50,1,found,4,3,4,7,0.03
+alpha_w 0.2,-50,2,found,4,3,4,7,0.05
+alpha_w 0.2,-100,0,found,2,1,2,8,0.02
+alpha_w 0.2,-100,1,found,3,2,3,8,0.03
+alpha_w 0.2,-100,2,found,2,1,2,8,0.05
+alpha_psi 0.05,-25,0,found,11,10,11,8,0.01
+alpha_psi 0.05,-25,1,found,11,10,11,8,0.01
+alpha_psi 0.05,-25,2,found,12,11,12,8,0.03
+alpha_psi 0.05,-50,0,found,7,6,7,7,0.01
+alpha_psi 0.05,-50,1,found,6,5,6,8,0.01
+alpha_psi 0.05,-50,2,found,6,5,6,8,0.03
+alpha_psi 0.05,-100,0,found,4,3,4,7,0.01
+alpha_psi 0.05,-100,1,found,4,3,4,7,0.01
+alpha_psi 0.05,-100,2,found,4,3,4,7,0.03
+alpha_psi 0.2,-25,0,found,11,10,11,8,0.06
+alpha_psi 0.2,-25,1,found,12,11,12,8,0.13
+alpha_psi 0.2,-25,2,found,11,10,11,8,0.17
+alpha_psi 0.2,-50,0,found,7,6,7,7,0.06
+alpha_psi 0.2,-50,1,found,8,7,8,8,0.13
+alpha_psi 0.2,-50,2,found,7,6,7,7,0.17
+alpha_psi 0.2,-100,0,found,5,4,5,8,0.06
+alpha_psi 0.2,-100,1,found,4,3,4,7,0.13
+alpha_psi 0.2,-100,2,found,5,4,5,8,0.17
+stopping temp 0.05,-25,0,found,11,10,11,8,0.07
+stopping temp 0.05,-25,1,found,10,9,10,7,0.04
+stopping temp 0.05,-25,2,found,11,10,11,8,0.01
+stopping temp 0.05,-50,0,found,7,6,7,7,0.07
+stopping temp 0.05,-50,1,found,6,5,6,8,0.04
+stopping temp 0.05,-50,2,found,7,6,7,7,0.01
+stopping temp 0.05,-100,0,found,3,2,3,8,0.07
+stopping temp 0.05,-100,1,found,4,3,4,7,0.04
+stopping temp 0.05,-100,2,found,4,3,4,7,0.01
+stopping temp 0.2,-25,0,found,11,10,11,8,0.07
+stopping temp 0.2,-25,1,found,11,10,11,8,0.01
+stopping temp 0.2,-25,2,found,10,9,10,7,0.06
+stopping temp 0.2,-50,0,found,7,6,7,7,0.07
+stopping temp 0.2,-50,1,found,6,5,6,8,0.01
+stopping temp 0.2,-50,2,found,6,5,6,8,0.06
+stopping temp 0.2,-100,0,found,4,3,4,7,0.07
+stopping temp 0.2,-100,1,found,4,3,4,7,0.01
+stopping temp 0.2,-100,2,found,4,3,4,7,0.06
+gamma 0.95,-25,0,found,12,11,12,8,0.01
+gamma 0.95,-25,1,found,11,10,11,8,0.03
+gamma 0.95,-25,2,found,12,11,12,8,0.0
+gamma 0.95,-50,0,found,8,7,8,8,0.01
+gamma 0.95,-50,1,found,7,6,7,7,0.03
+gamma 0.95,-50,2,found,8,7,8,8,0.0
+gamma 0.95,-100,0,found,4,3,4,7,0.01
+gamma 0.95,-100,1,found,4,3,4,7,0.03
+gamma 0.95,-100,2,found,5,4,5,8,0.0
+gamma 0.995,-25,0,found,11,10,11,8,0.03
+gamma 0.995,-25,1,found,11,10,11,8,0.03
+gamma 0.995,-25,2,found,11,10,11,8,0.0
+gamma 0.995,-50,0,found,7,6,7,7,0.03
+gamma 0.995,-50,1,found,6,5,6,8,0.03
+gamma 0.995,-50,2,found,6,5,6,8,0.0
+gamma 0.995,-100,0,found,4,3,4,7,0.03
+gamma 0.995,-100,1,found,3,2,3,8,0.03
+gamma 0.995,-100,2,found,4,3,4,7,0.0
+search limit 25,-25,0,found,12,11,12,8,0.03
+search limit 25,-25,1,found,11,10,11,8,0.05
+search limit 25,-25,2,found,12,11,12,8,0.07
+search limit 25,-50,0,found,7,6,7,7,0.03
+search limit 25,-50,1,found,7,6,7,7,0.05
+search limit 25,-50,2,found,7,6,7,7,0.07
+search limit 25,-100,0,found,4,3,4,7,0.03
+search limit 25,-100,1,found,5,4,5,8,0.05
+search limit 25,-100,2,found,4,3,4,7,0.07
+search limit 100,-25,0,found,9,8,9,8,0.02
+search limit 100,-25,1,found,11,10,11,8,0.0
+search limit 100,-25,2,found,10,9,10,7,0.02
+search limit 100,-50,0,found,5,4,5,8,0.02
+search limit 100,-50,1,found,6,5,6,8,0.0
+search limit 100,-50,2,found,6,5,6,8,0.02
+search limit 100,-100,0,found,3,2,3,8,0.02
+search limit 100,-100,1,found,4,3,4,7,0.0
+search limit 100,-100,2,found,3,2,3,8,0.02
+trauma group 10,-25,0,found,11,10,11,8,0.03
+trauma group 10,-25,1,found,12,11,12,8,0.04
+trauma group 10,-25,2,found,12,11,12,8,0.0
+trauma group 10,-50,0,found,7,6,7,7,0.03
+trauma group 10,-50,1,found,7,6,7,7,0.04
+trauma group 10,-50,2,found,6,5,6,8,0.0
+trauma group 10,-100,0,found,4,3,4,7,0.03
+trauma group 10,-100,1,found,5,4,5,8,0.04
+trauma group 10,-100,2,found,4,3,4,7,0.0
+trauma group 40,-25,0,found,11,10,11,8,0.03
+trauma group 40,-25,1,found,11,10,11,8,0.04
+trauma group 40,-25,2,found,11,10,11,8,0.0
+trauma group 40,-50,0,found,7,6,7,7,0.03
+trauma group 40,-50,1,found,7,6,7,7,0.04
+trauma group 40,-50,2,found,7,6,7,7,0.0
+trauma group 40,-100,0,found,4,3,4,7,0.03
+trauma group 40,-100,1,found,4,3,4,7,0.04
+trauma group 40,-100,2,found,4,3,4,7,0.0
+spreading temp 0.5,-25,0,found,11,10,11,8,0.07
+spreading temp 0.5,-25,1,found,11,10,11,8,0.03
+spreading temp 0.5,-25,2,found,12,11,12,8,0.04
+spreading temp 0.5,-50,0,found,6,5,6,8,0.07
+spreading temp 0.5,-50,1,found,7,6,7,7,0.03
+spreading temp 0.5,-50,2,found,7,6,7,7,0.04
+spreading temp 0.5,-100,0,found,4,3,4,7,0.07
+spreading temp 0.5,-100,1,found,4,3,4,7,0.03
+spreading temp 0.5,-100,2,found,4,3,4,7,0.04
+spreading temp 2,-25,0,found,11,10,11,8,0.0
+spreading temp 2,-25,1,found,10,9,10,7,0.0
+spreading temp 2,-25,2,found,10,9,10,7,0.0
+spreading temp 2,-50,0,found,6,5,6,8,0.0
+spreading temp 2,-50,1,found,6,5,6,8,0.0
+spreading temp 2,-50,2,found,7,6,7,7,0.0
+spreading temp 2,-100,0,found,3,2,3,8,0.0
+spreading temp 2,-100,1,found,3,2,3,8,0.0
+spreading temp 2,-100,2,found,3,2,3,8,0.0
+max link strength 4.5,-25,0,found,10,9,10,7,0.05
+max link strength 4.5,-25,1,found,11,10,11,8,0.0
+max link strength 4.5,-25,2,found,11,10,11,8,0.0
+max link strength 4.5,-50,0,found,7,6,7,7,0.05
+max link strength 4.5,-50,1,found,7,6,7,7,0.0
+max link strength 4.5,-50,2,found,6,5,6,8,0.0
+max link strength 4.5,-100,0,found,4,3,4,7,0.05
+max link strength 4.5,-100,1,found,4,3,4,7,0.0
+max link strength 4.5,-100,2,found,4,3,4,7,0.0
+max link strength 6,-25,0,found,12,11,12,8,0.07
+max link strength 6,-25,1,found,11,10,11,8,0.03
+max link strength 6,-25,2,found,11,10,11,8,0.02
+max link strength 6,-50,0,found,7,6,7,7,0.07
+max link strength 6,-50,1,found,7,6,7,7,0.03
+max link strength 6,-50,2,found,7,6,7,7,0.02
+max link strength 6,-100,0,found,4,3,4,7,0.07
+max link strength 6,-100,1,found,4,3,4,7,0.03
+max link strength 6,-100,2,found,4,3,4,7,0.02

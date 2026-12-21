@@ -1,4 +1,4 @@
-"""OGM model v2: functional avoidance in cued autobiographical retrieval.
+"""OGM model v3 (v3.1 and v3.2): functional avoidance in cued autobiographical retrieval.
 
 Retrieval is a walk through an associative memory network (Memory) of
 specific events organised in groups (general events). Each retrieval starts
@@ -9,11 +9,20 @@ keeps going while it expects the memories ahead to pay, and stops otherwise.
 A retrieval ends as a specific answer (stopped on a memory) or a general one
 (stopped at the cue); omissions count as general.
 
-The agent's credit specificity (kappa) sets where the blame for an aversive memory lands:
-how its reward learning (total rate alpha_w) is split between memory content
-and "retrieval in general" (a bias feature active everywhere).
-kappa = 1 (local credit) keeps value attached to content;
-kappa = 0 (global credit) lets only retrieval in general carry value.
+Where the blame for an aversive memory lands follows from how that memory is
+encoded. Two versions share this code (experiments.py --version):
+
+v3.1  Each experience supports a fixed amount of learning (alpha_w), shared
+      equally among the features in mind (normalized=True): the memory's
+      content features and "retrieval in general", a constant feature present
+      in every memory (constant_feature=True). The trauma memory's
+      elaboration - how many distinctive features it has, features no other
+      memory shares - sets how much of the blame retrieval in general takes.
+v3.2  No constant feature and a plain delta rule (every active feature
+      learns at the full rate). The trauma memory's associative overlap -
+      how many features it shares with ordinary memories - carries its blame
+      to the searches that expect those features.
+
 Value decay (decay_rate) lets learned values fade.
 
 Simulator runs retrievals, including a healthy warm_up before trauma onset.
@@ -40,6 +49,12 @@ class Memory:
     its list of trace ages; memory strength (the base-level term of
     activation) is ln(sum of age ** -0.5). Every ordinary memory pays reward
     +1 when visited; a trauma memory pays its valence.
+
+    A trauma memory (add_memories(..., trauma=...)) has its group's features
+    plus `elaboration` distinctive features of its own (fresh indices no other
+    memory carries, so they add detail but no links) and `overlap`
+    individual features from the shared pool (features ordinary memories
+    carry too, so they link it to them).
     """
 
     def __init__(self, n, n_features=50, features_per_node=5, num_groups=0, group_features=0,
@@ -139,12 +154,14 @@ class Memory:
         ) + random.gauss(0, self.var)
         return strength if strength > 0 else None
 
-    def add_memories(self, n, trauma=None):
+    def add_memories(self, n, trauma=None, elaboration=0, overlap=0):
         """Add n new memories as one new group (a new general event): they
         share group_features features exclusive to the group plus random
         individual features, and are linked to each other and to existing
         memories by the same fan-effect rule. trauma: if given, the first new
-        memory is a trauma memory with this reward (e.g. -50)."""
+        memory is a trauma memory with this reward (e.g. -50), made of the
+        group's features, `elaboration` distinctive features of its own and
+        `overlap` individual features from the shared pool."""
         existing = set(self.graph.node_indices())
         new_indices = list(self.graph.add_nodes_from([[1]] * n))
 
@@ -153,7 +170,13 @@ class Memory:
         self.n_groups += 1
         individual_count = max(self.features_per_node - len(group_feats), 0)
         for idx in new_indices:
-            feats = group_feats | set(random.sample(range(self.n_features), individual_count))
+            if trauma is not None and idx == new_indices[0]:
+                start = self.total_features
+                self.total_features += elaboration
+                own = set(range(start, self.total_features))
+                feats = group_feats | own | set(random.sample(range(self.n_features), overlap))
+            else:
+                feats = group_feats | set(random.sample(range(self.n_features), individual_count))
             self._set_features(idx, feats)
             self.node_group[idx] = gid
         if group_feats:
@@ -256,10 +279,12 @@ class FeatureAgent:
     """Successor-feature agent over the network's per-memory feature sets.
 
     A memory's state representation phi(s) is multi-hot over its features
-    (and the cue's over the cue's features), plus a bias feature (BIAS, index
-    0) that is on in every state, like a regression intercept: its weight
-    learns the reward common to all memories, so never-searched groups
-    inherit a baseline value. Network feature k is agent index k + 1.
+    (and the cue's over the cue's features), plus, if constant_feature, a
+    constant feature (BIAS, index 0) that is on in every state, like a
+    regression intercept: its weight learns the reward common to all
+    memories, so never-searched groups inherit a baseline value. Network
+    feature k is agent index k + 1 (index 0 stays unused without the constant
+    feature).
 
     Two successor matrices: psi is the on-policy SR (target
     phi(s) + gamma * psi(s'), or phi(s) when retrieval ends at s); psi_c is
@@ -272,25 +297,25 @@ class FeatureAgent:
     Stopping pays nothing, at the cue (a general answer) or on a memory (a
     specific one), so neither kind of answer is preferred for itself.
 
-    credit_specificity (kappa) splits the reward-learning rate alpha_w: the bias
-    learns at alpha_bias = (1 - kappa) * alpha_w, content features at
-    alpha_content = kappa * alpha_w. decay_rate shrinks every reward
-    weight by that fraction per retrieval; psi does not decay.
+    normalized=True: each update has a fixed budget (alpha_w for the reward
+    weights, alpha_psi for the successor matrices) shared equally among the
+    features active in the state, the constant feature included, so each
+    learns at budget / (number of active features). A state with more
+    features spreads the same change in prediction over more of them.
+    normalized=False: the plain delta rule, every active feature learns at
+    the full alpha. decay_rate shrinks every reward weight by that fraction
+    per retrieval; psi does not decay.
     """
 
     BIAS = 0
     N_AGENT = 1
     GROW_CHUNK = 256
 
-    def __init__(self, network, credit_specificity=1.0, alpha_psi=0.1, alpha_w=0.1, gamma=0.9,
-                 temp=0.1, decay_rate=0.0):
-        if not 0 <= credit_specificity <= 1:
-            raise ValueError("credit_specificity must be in [0, 1]")
+    def __init__(self, network, alpha_psi=0.6, alpha_w=0.3, gamma=0.9, temp=0.1, decay_rate=0.0,
+                 constant_feature=True, normalized=True):
         self.network = network
-        self.credit_specificity = credit_specificity
-        # Rounded so float noise doesn't make two equal values differ.
-        self.alpha_bias = round((1 - credit_specificity) * alpha_w, 12)
-        self.alpha_content = round(credit_specificity * alpha_w, 12)
+        self.constant_feature = constant_feature
+        self.normalized = normalized
         self.alpha_psi = alpha_psi
         self.alpha_w = alpha_w
         self.gamma = gamma
@@ -307,14 +332,18 @@ class FeatureAgent:
         return self.network.total_features + self.N_AGENT
 
     def _idx(self, features):
-        return [f + self.N_AGENT for f in features] + [self.BIAS]
+        idx = [f + self.N_AGENT for f in features]
+        return idx + [self.BIAS] if self.constant_feature else idx
+
+    def _rate(self, alpha, idx):
+        """Per-feature learning rate: the budget shared among the active
+        features (normalized) or the full alpha (plain delta rule)."""
+        return alpha / len(idx) if self.normalized else alpha
 
     def _learn_w(self, idx, target):
-        """Delta rule for the reward weights of the active features idx: each
-        gets the same prediction error, scaled by its own learning rate."""
+        """Delta rule for the reward weights of the active features idx."""
         err = target - self.w[idx].sum()
-        for i in idx:
-            self.w[i] += (self.alpha_bias if i == self.BIAS else self.alpha_content) * err
+        self.w[idx] += self._rate(self.alpha_w, idx) * err
 
     def _phi(self, idx):
         v = np.zeros(len(self.w))
@@ -351,8 +380,9 @@ class FeatureAgent:
         if self._prev is not None:
             ip, r_prev = self._prev
             nxt = self._psi_of(i1)
-            self.psi[ip] += self.alpha_psi * (self._phi(ip) + self.gamma * nxt - self._psi_of(ip))
-            self.psi_c[ip] += self.alpha_psi * (self.gamma * nxt - self._psi_c_of(ip))
+            a = self._rate(self.alpha_psi, ip)
+            self.psi[ip] += a * (self._phi(ip) + self.gamma * nxt - self._psi_of(ip))
+            self.psi_c[ip] += a * (self.gamma * nxt - self._psi_c_of(ip))
             if r_prev is not None:
                 self._learn_w(ip, r_prev)
 
@@ -384,7 +414,7 @@ class FeatureAgent:
         if cur is None:
             return
         i1, r = cur
-        self.psi[i1] += self.alpha_psi * (self._phi(i1) - self._psi_of(i1))
+        self.psi[i1] += self._rate(self.alpha_psi, i1) * (self._phi(i1) - self._psi_of(i1))
         if r is not None:
             self._learn_w(i1, r)
 

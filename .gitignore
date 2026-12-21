@@ -2,6 +2,7 @@
 .venv/
 # archived earlier versions, kept locally only
 model_v1/
+model_v2/
 old/
 # LaTeX build files
 paper/*.aux
