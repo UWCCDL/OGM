@@ -15,7 +15,9 @@ v3.2  overlap      No constant feature and a plain delta rule (every active
                    with ordinary memories (from the shared pool). Blame on them
                    lowers the value of every search that expects them. The
                    network has a fixed size, and the warm-up is long enough for
-                   the agent to learn it.
+                   the agent to learn it. Links from a cue to its group's
+                   memories carry the same fixed noise as links between
+                   memories (v3.1: none).
 
 Protocol (every run)
 --------------------
@@ -99,6 +101,13 @@ sensitivity.csv (--sensitivity, v3.2 only) the same bisection for each
              seeds, plus each run's share of general answers over the last
              100 warm-up retrievals (pre_general, from its run with no overlap).
              The variant "default" reuses the main runs.
+growth.csv   (--growth, v3.2 only) the same for the GROWTH variants: a new
+             group of memories after every growth_every retrievals.
+growth_runs.csv (--growth) the time course of the same runs at GROWTH_LEVELS, per
+             GROWTH_BLOCK measured retrievals: answers to other cues (n, general),
+             and the same for groups added after the trauma, split by whether the
+             agent had searched the group before (new_unsearched, new_searched);
+             w_overlap at the end of the block.
 toy/toy.json (--toy, v3.1 only) the same model on a small network (TOY), at
              TOY elaborations with many seeds.
 network/snapshots.json   (--snapshots) SNAPSHOT_RUNS (level, seed) re-run
@@ -196,6 +205,7 @@ VERSIONS = {
         "manipulation": "overlap",
         "constant_feature": False,
         "normalized": False,        # plain delta rule: every active feature learns at the full rate
+        "cue_noise": True,          # links from a cue carry the same fixed noise as links between memories
         "alpha_psi": 0.1,
         "alpha_w": 0.1,
         "n_memories": 3100,         # fixed size: the v3.1 network's size at trauma onset
@@ -248,6 +258,17 @@ SENSITIVITY = {
     "max link strength 4.5": {"max_assoc_strength": 4.5},
     "max link strength 6": {"max_assoc_strength": 6.0},
 }
+# Growth check (--growth, v3.2): the same search with a new group of memories after every
+# growth_every retrievals, warm-up included, instead of a fixed network. The search covers 0-16
+# shared features to save runs (the default threshold is at most 11 at these valences).
+GROWTH = {
+    "no growth (default)": {},
+    "every 50 retrievals": {"growth_every": 50, "threshold_max": 16},
+    "every 10 retrievals": {"growth_every": 10, "threshold_max": 16},
+    "every 5 retrievals": {"growth_every": 5, "threshold_max": 16},
+}
+GROWTH_LEVELS = [0, 16]      # overlap levels whose time course growth_runs.csv keeps
+GROWTH_BLOCK = 50
 SENSITIVITY_VALENCES = [-25, -50, -100]
 SENSITIVITY_SEEDS = 3
 
@@ -279,8 +300,8 @@ QUICK_LEVELS = {"v3.1": {"spectrum_levels": [0, 8, 32], "runlength_levels": [0, 
                          "threshold_max": 16}}
 
 # Settings that change what a single run does (the cache key).
-# n_features and features_per_node only count when set (sensitivity variants), so the default runs keep their hash.
-RUN_KEYS = ["n_features", "features_per_node", "model_version", "manipulation", "constant_feature", "normalized", "n_memories", "num_groups",
+# growth_every, n_features, features_per_node and cue_noise only count when set, so the other runs keep their hash.
+RUN_KEYS = ["cue_noise", "growth_every", "n_features", "features_per_node", "model_version", "manipulation", "constant_feature", "normalized", "n_memories", "num_groups",
             "group_features", "max_assoc_strength", "choice_temp", "trace_time", "delta", "growth",
             "max_steps", "alpha_psi", "alpha_w", "gamma", "temp", "warmup", "measured", "elaboration", "overlap"]
 EXPERIMENTS = ["main", "spectrum", "runlength", "intervention", "targeted"]
@@ -336,12 +357,14 @@ def run_one(job, observe=None):
     env = model.Memory(cfg["n_memories"], num_groups=cfg["num_groups"],
                        n_features=cfg.get("n_features", 50), features_per_node=cfg.get("features_per_node", 5),
                        group_features=cfg["group_features"],
-                       max_assoc_strength=cfg["max_assoc_strength"], choice_temp=cfg["choice_temp"])
+                       max_assoc_strength=cfg["max_assoc_strength"], choice_temp=cfg["choice_temp"],
+                       cue_noise=cfg.get("cue_noise", False))
     agent = model.FeatureAgent(env, alpha_psi=cfg["alpha_psi"], alpha_w=cfg["alpha_w"],
                                gamma=cfg["gamma"], temp=cfg["temp"], decay_rate=decay,
                                constant_feature=cfg["constant_feature"], normalized=cfg["normalized"])
     sim = model.Simulator(agent, env)
-    run_kw = dict(time=cfg["trace_time"], delta=cfg["delta"] if cfg["growth"] else None)
+    every = cfg.get("growth_every")         # slow growth (--growth); growth alone adds a group after every retrieval
+    run_kw = dict(time=cfg["trace_time"], delta=cfg["delta"] if cfg["growth"] or every else None, every=every or 1)
     base = {what: level, "decay_rate": decay, "trauma_valence": trauma_valence,
             "seed": seed, "run_length": cfg["measured"], "n_forced": n_forced,
             "forced_target": target if n_forced else "none"}
@@ -350,6 +373,7 @@ def run_one(job, observe=None):
         return {**base, "phase": phase, "trial": trial, "cue": cue,
                 "outcome": logs["outcomes"][i], "stop_cause": logs["stop_causes"][i],
                 "length": len(logs["record"][i]), "trauma_encounter": logs["trauma_encounters"][i],
+                **({"cue_group": logs["cue_groups"][i]} if every else {}),
                 **extra}
 
     sim.warm_up(cfg["warmup"], cfg["max_steps"], **run_kw)
@@ -715,23 +739,23 @@ def thresholds(cfg, out_dir, runs_dir, digest, workers):
     print(f"wrote {path} ({df['runs'].sum()} runs looked up or run)")
 
 
-def sensitivity(cfg, out_dir, workers):
-    """Bisect the threshold for every SENSITIVITY variant and write <out_dir>/sensitivity.csv."""
-    jobs, dirs = [], {}
-    for name, change in SENSITIVITY.items():
+def sensitivity(cfg, out_dir, workers, variants=SENSITIVITY, name="sensitivity"):
+    """Bisect the threshold for every variant and write <out_dir>/<name>.csv."""
+    jobs = []
+    for variant, change in variants.items():
         v = {**cfg, **change}
-        v["threshold_max"] = min(cfg["threshold_max"], v.get("n_features", 50))
-        dirs[name] = runs_dir = os.path.join(out_dir, "runs", config_hash(v))
+        v["threshold_max"] = min(v["threshold_max"], v.get("n_features", 50))
+        runs_dir = os.path.join(out_dir, "runs", config_hash(v))
         os.makedirs(runs_dir, exist_ok=True)
-        jobs += [(tv, s, v, runs_dir, name) for tv in SENSITIVITY_VALENCES for s in range(SENSITIVITY_SEEDS)]
-    print(f"{len(jobs)} bisections in {len(SENSITIVITY)} variants ({workers} workers)", flush=True)
+        jobs += [(tv, s, v, runs_dir, variant) for tv in SENSITIVITY_VALENCES for s in range(SENSITIVITY_SEEDS)]
+    print(f"{len(jobs)} bisections in {len(variants)} variants ({workers} workers)", flush=True)
     with Pool(workers) as pool:
         rows = list(tqdm(pool.imap_unordered(sensitivity_chain, jobs), total=len(jobs),
-                         unit="seed", desc="sensitivity", smoothing=0))
+                         unit="seed", desc=name, smoothing=0))
     df = pd.DataFrame(rows)
-    df["variant"] = pd.Categorical(df["variant"], list(SENSITIVITY))
+    df["variant"] = pd.Categorical(df["variant"], list(variants))
     df = df.sort_values(["variant", "trauma_valence", "seed"], ascending=[True, False, True])
-    path = os.path.join(out_dir, "sensitivity.csv")
+    path = os.path.join(out_dir, f"{name}.csv")
     df.to_csv(path, index=False)
     print(f"wrote {path} ({df['runs'].sum()} runs looked up or run)")
 
@@ -744,6 +768,49 @@ def sensitivity_chain(job):
     r = pd.read_csv(run_file(runs_dir, (0, v["default_decay"], tv), seed, LABELS[v["manipulation"]]))
     w = r[(r["phase"] == "warmup") & (r["trial"] > v["warmup"] - 100)]
     return {"variant": name, **out, "pre_general": (w["outcome"] == "general").mean()}
+
+
+def growth_course(job):
+    """One GROWTH run's rows of growth_runs.csv (the run is read from or saved to the cache)."""
+    tv, seed, v, runs_dir, name, level = job
+    path = run_file(runs_dir, (level, v["default_decay"], tv), seed, LABELS[v["manipulation"]])
+    if not os.path.exists(path):
+        pd.DataFrame(run_one(((level, v["default_decay"], tv), seed, v))).to_csv(path, index=False)
+    r = pd.read_csv(path)
+    r["general"] = r["outcome"] == "general"
+    if "cue_group" in r:
+        trauma_group = r.loc[(r["phase"] == "measured") & (r["trial"] == 1), "cue_group"].iloc[0]
+        before = (~r["general"]).groupby(r["cue_group"]).cumsum() - (~r["general"]) > 0
+        new = r["cue_group"] > trauma_group
+    else:       # fixed network: no groups after the trauma's
+        before = new = pd.Series(False, index=r.index)
+    r["new_unsearched"], r["new_searched"] = new & ~before, new & before
+    out = []
+    m = r[r["phase"] == "measured"]
+    for b, x in m.groupby((m["trial"] - 1) // GROWTH_BLOCK):
+        o = x[x["cue"] == "other"]
+        row = {"variant": name, "overlap": level, "trauma_valence": tv, "seed": seed,
+               "first": int(b) * GROWTH_BLOCK + 1, "n": len(o), "general": int(o["general"].sum())}
+        for k in ("new_unsearched", "new_searched"):
+            row[f"n_{k}"], row[f"general_{k}"] = int(o[k].sum()), int((o[k] & o["general"]).sum())
+        out.append({**row, "w_overlap": x["w_overlap"].iloc[-1]})
+    return out
+
+
+def growth(cfg, out_dir, workers):
+    """The threshold for every GROWTH variant (growth.csv) and the runs' time course (growth_runs.csv)."""
+    sensitivity(cfg, out_dir, workers, GROWTH, "growth")
+    jobs = []
+    for name, change in GROWTH.items():
+        v = {**cfg, **change}
+        runs_dir = os.path.join(out_dir, "runs", config_hash(v))
+        jobs += [(tv, s, v, runs_dir, name, e) for tv in SENSITIVITY_VALENCES
+                 for s in range(SENSITIVITY_SEEDS) for e in GROWTH_LEVELS]
+    with Pool(workers) as pool:
+        rows = [row for part in pool.map(growth_course, jobs, chunksize=1) for row in part]
+    path = os.path.join(out_dir, "growth_runs.csv")
+    pd.DataFrame(rows).to_csv(path, index=False)
+    print(f"wrote {path} ({len(jobs)} runs)")
 
 
 def main():
@@ -759,6 +826,8 @@ def main():
                     help="re-run SNAPSHOT_RUNS and write network/snapshots.json")
     ap.add_argument("--sensitivity", action="store_true",
                     help="v3.2: the threshold under each SENSITIVITY variant; writes sensitivity.csv")
+    ap.add_argument("--growth", action="store_true",
+                    help="v3.2: the same check for the GROWTH variants (slow network growth); writes growth.csv, growth_runs.csv")
     ap.add_argument("--thresholds", action="store_true",
                     help="find each run's tipping point in the level and write thresholds.csv")
     args = ap.parse_args()
@@ -770,9 +839,11 @@ def main():
         return toy(out_dir, args.workers, quick=args.quick)
     if args.snapshots:
         return snapshots(cfg, out_dir, runs_dir, args.workers)
-    if args.sensitivity:
+    if args.sensitivity or args.growth:
         if args.version != "v3.2":
-            sys.exit("--sensitivity is set up for v3.2 only")
+            sys.exit("--sensitivity and --growth are set up for v3.2 only")
+        if args.growth:
+            return growth(cfg, out_dir, args.workers)
         return sensitivity(cfg, out_dir, args.workers)
     if args.thresholds:
         return thresholds(cfg, out_dir, runs_dir, digest, args.workers)

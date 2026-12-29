@@ -58,12 +58,17 @@ class Memory:
     """
 
     def __init__(self, n, n_features=50, features_per_node=5, num_groups=0, group_features=0,
-                 max_assoc_strength=1.6, sigma=0.1, var=1, thres=0, choice_temp=1.0):
+                 max_assoc_strength=1.6, sigma=0.1, var=1, thres=0, choice_temp=1.0,
+                 cue_noise=False):
         self.n_features = n_features
         self.features_per_node = features_per_node
         self.group_features = group_features
         self.max_assoc_strength = max_assoc_strength
         self.var = var          # SD of the noise on structural edge weights
+        # cue_noise: links from a group's cue to its memories get the same fixed
+        # noise as links between memories (v3.2). Off: they carry none (v3.1).
+        self.cue_noise = cue_noise
+        self.cue_link_noise = {}    # memory -> noise on the link from its group's cue
         self.sigma = sigma      # SD of the noise on activation at each step
         self.thres = thres      # activation a neighbour must exceed to be reachable
         # Spreading activation picks the next memory in proportion to
@@ -121,6 +126,7 @@ class Memory:
         self.current_graph = graph.copy()
         self.rewards = {i: 1 for i in range(n)}
         self.trauma_nodes = set()
+        self._draw_cue_noise(range(n))
 
     def _set_features(self, idx, feats):
         """Give node idx its feature set, updating the fan counts and the
@@ -210,6 +216,14 @@ class Memory:
         if trauma is not None:
             self.rewards[new_indices[0]] = trauma
             self.trauma_nodes.add(new_indices[0])
+        self._draw_cue_noise(new_indices)
+
+    def _draw_cue_noise(self, nodes):
+        """With cue_noise, draw each new memory's noise on the link from its
+        group's cue: once, like the noise on a link between memories."""
+        if self.cue_noise:
+            for node in nodes:
+                self.cue_link_noise[node] = random.gauss(0, self.var)
 
     def initialize_state(self, cue=None):
         """Start a retrieval at a cue, as in the Autobiographical Memory Test:
@@ -227,13 +241,14 @@ class Memory:
         reached, otherwise the current memory's features."""
         return self.cue if self.state is None else self.node_features[self.state]
 
-    def _cue_strength(self, features):
-        """Fan-effect strength from the cue to a memory (as _edge_weight,
-        without the structural noise)."""
-        shared = self.cue & features
+    def _cue_strength(self, node):
+        """Fan-effect strength from the cue to one of its group's memories: as
+        _edge_weight, including the fixed noise if cue_noise."""
+        shared = self.cue & self.node_features[node]
         if not shared:
             return None
         strength = sum(self.max_assoc_strength - math.log(self.feature_fan[f]) for f in shared)
+        strength += self.cue_link_noise.get(node, 0)
         return strength if strength > 0 else None
 
     def spreading_activation(self):
@@ -248,7 +263,7 @@ class Memory:
         if self.state is None:
             adj = {}
             for n in self.groups[self.cue_group]["members"]:
-                s = self._cue_strength(self.node_features[n])
+                s = self._cue_strength(n)
                 if s is not None:
                     adj[n] = s
         else:
@@ -436,6 +451,7 @@ class Simulator:
         self.agent = agent
         self.network = network
         self.warmup = None  # warm_up() moves its retrievals' logs here
+        self.n_done = 0     # retrievals so far, warm-up included
         self._reset_logs()
 
     def _reset_logs(self):
@@ -492,9 +508,10 @@ class Simulator:
                 "cue_groups": net.cue_group, "outcomes": "general" if net.state is None else "specific",
                 "stop_causes": cause}
 
-    def run(self, n, max_steps, time=10, delta=None, cue=None, start=None):
+    def run(self, n, max_steps, time=10, delta=None, cue=None, start=None, every=1):
         """n retrievals. After each, traces age by time, the agent's values
-        decay, and (if delta) a new group of delta memories is added. cue:
+        decay, and (if delta) a new group of delta memories is added after
+        every `every`-th retrieval (counted from the start of the warm-up). cue:
         None draws a random group for every retrieval; an int cues that
         group every time. start: as in retrieve."""
         for _ in range(n):
@@ -503,5 +520,6 @@ class Simulator:
                 getattr(self, name).append(trial[name])
             self.network.decay(time)
             self.agent.decay()
-            if delta is not None:
+            self.n_done += 1
+            if delta is not None and self.n_done % every == 0:
                 self.network.add_memories(delta)
