@@ -21,7 +21,7 @@ Simulated Memory Network}
     Here we introduce a reinforcement learning model of memory retrieval that
     aims to capture this phenomenon.
     First a dynamic network of autobiographical memory nodes is introduced,
-    which form clusters and decay as natural memories do.
+    which form clusters and decay in activation as natural memories do.
     Then a series of simulations are run in which an agent navigates this memory
     network before and after the introduction of a trauma (high negative
     valence) memory.
@@ -643,29 +643,28 @@ The mean weights paint a similar picture, with the higher $m$ values resulting
 in sustained negative mean weights for the entire run.
 For example, while $m=2$ resulted in a mean shared weight of 0.37 at the end,
 reflecting a small positive weight for retrieval, $m=16$ gives a mean shared
-weight of -4.83.
+weight of $-4.90$.
 Importantly, all of the shared weights go sharply negative immediately following
 the trauma, but $m$ dictates if and when those weights are able to recover to a
 small positive baseline.
 
 Although the transition is mostly sharp, there are $m$ at the threshold (such as
-7) in which there is a temporary period of general retrievals before the
-negative weights are unlearned and the answers turn specific again.
+7) in which general retrievals spike initially before some negative weights are
+unlearned and a proportion of the runs turn specific again.
 This is perhaps more clearly seen in figure~\ref{general_answers}.
 The region between 6 and 8 shared features appears to be where the “tipping
 point” lies, with these values sharing features with about 23 to 30\% of the
 entire network.
 For example, $m=7$ has a shift in behavior from the first 100
-retrievals to the last 200, going from 83\% to just 8\% general retrievals.
+retrievals to the last 200, going from 67\% to 38\% general retrievals.
 Additionally, the probability that the agent would want to continue
-retrieval at a random cue is about 13\% at the first recall following the
-trauma, and over the course of 600 retrievals more of the runs are able to turn
-specific.
-By the end of the 600 retrievals, the median weight is at 0.25, reflecting that
-the once negative association with retrieval has largely faded.
-Nine of the ten runs went specific by the end and only one run ended general
-following a trauma re-encounter, which skewed the mean weight slightly negative
-to -0.25.
+retrieval at a random cue is about 14\% at the first recall following the
+trauma, compared to 62\% following 600 retrievals.
+It is important to mention that the average numbers obscure the fact that nearly
+all runs went almost entirely general or specific by the end.
+For example, at $m=7$ six of the ten runs ended specific with a 98--100\%
+chance of continuing while the other four ended general with only a 2--10\%
+chance of continuing.
 
 However, that is not to say that 7 shared features is some sort of “magic
 number”.
@@ -697,8 +696,8 @@ of the shared features are low enough that attempting a search is unfavored, the
 agent will terminate retrieval at the cue.
 This early termination prevents the agent from unlearning those negative weights
 and keeps it in an OGM-like state.
-On the other hand, threshold values of $m$ in which the behavior is initially
-general but eventually specific present an interesting case.
+On the other hand, some runs with threshold values of $m$ in which the behavior
+is initially general but eventually specific present an interesting case.
 This is likely because enough of the features are shared to have a large effect
 but not enough are shared that the agent is unwilling to occasionally explore
 and escape the learning trap described in \cite{rich_limits_2018}.
@@ -715,18 +714,19 @@ will only have a negative association with those particular cues while being
 free to recall unrelated details from other memories.
 On the other hand, if trauma memories are \emph{poorly discriminated}
 \cite{ehlers_cognitive_2000}, or if there is a lot of overlap with non-trauma
-memories, this increase the chances that a person might develop OGM.
+memories, this increases the chances that a person might develop OGM.
 For example, a person that experiences hearing a gunshot and encodes it as
 “a loud bang” may then generalize that fear to other sounds (firework, door
-slamming, alarm), representing a high $m$. If the memory was instead
-encoded specifically as that exact gunshot then that would represent a low $m$.
+slamming, alarm), representing a high $m$.
+If the memory was instead encoded specifically as that exact gunshot then that
+would represent a low $m$.
 
 However, it is important to note that not all people who experience trauma will
 inevitably get OGM and likelihood of developing OGM is instead a function of
-both $m$ and trauma valence.
-Even with relatively highly negative trauma valence (up to -150), having an $m$
-in line with that of non-trauma memories keeps the blame isolated to only a few
-features and thus protects the person from an OGM-like retrieval style.
+both $m$ and trauma valence along with some variability.
+Even with relatively highly negative trauma valence (up to $-100$), having an
+$m$ in line with that of non-trauma memories keeps the blame isolated to only a
+few features and thus protects the person from an OGM-like retrieval style.
 Additionally, there are threshold values of $m$ and trauma valence which might
 start out general but eventually turn specific as non-trauma memories are
 gradually re-encountered.
@@ -756,7 +756,7 @@ Finally, for the OGM-like agents it could be possible to give them interventions
 akin to Memory Specificity Training, in which specific retrievals are forced to
 see if they are able to recover.
 Preliminary analysis of using forced specific retrievals for OGM agents shows
-some recovery at $m<12$ but limited effect at higher $m$.
+some recovery near the threshold but limited effect at higher $m$.
 Further extensions to this model around that direction would give a mechanistic
 explanation of how OGM can be treated.
 
