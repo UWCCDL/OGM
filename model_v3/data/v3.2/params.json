@@ -47,6 +47,7 @@
   "manipulation": "overlap",
   "constant_feature": false,
   "normalized": false,
+  "cue_noise": true,
   "alpha_psi": 0.1,
   "alpha_w": 0.1,
   "n_memories": 3100,
@@ -110,5 +111,5 @@
       0
     ]
   ],
-  "config_hash": "991d079fc2"
+  "config_hash": "5ea4f16b24"
 }
